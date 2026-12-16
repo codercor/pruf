@@ -2,7 +2,31 @@ use pruf_core::PrufError;
 use std::path::{Path, PathBuf};
 
 pub(super) fn run(report: &Path) -> Result<PathBuf, PrufError> {
-    todo!()
+    if !report.is_file() {
+        return Err(PrufError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!("report file not found: {}", report.display()),
+        )));
+    }
+    let extension = report
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match extension.as_str() {
+        "html" => Ok(report.to_path_buf()),
+        "json" => {
+            let text = std::fs::read_to_string(report)?;
+            let parsed = pruf_core::report::json::parse(&text)?;
+            let rendered = pruf_core::report::html::render(&parsed)?;
+            let html_path = report.with_extension("html");
+            std::fs::write(&html_path, rendered)?;
+            Ok(html_path)
+        }
+        other => Err(PrufError::Report(format!(
+            "unsupported report extension: .{other} (expected .json or .html)"
+        ))),
+    }
 }
 
 #[cfg(test)]
