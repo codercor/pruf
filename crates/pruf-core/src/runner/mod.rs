@@ -6,6 +6,7 @@ use crate::report::{EvalReport, EvalRow, EvalStats};
 use crate::template::render_prompt;
 use crate::{PrufError, cache::CacheStore};
 use std::sync::Arc;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc::Sender;
 use tokio::task::JoinSet;
@@ -23,7 +24,6 @@ pub enum EvalEvent {
 
 struct JobContext {
     index: usize,
-    provider_index: usize,
     prompt_index: usize,
     test_index: usize,
 }
@@ -32,6 +32,10 @@ struct JobWork {
     provider: ResolvedProvider,
     prompt: ResolvedPrompt,
     test: TestCase,
+}
+
+fn join_error(error: tokio::task::JoinError) -> PrufError {
+    PrufError::Cache(format!("matrix job task failed: {error}"))
 }
 
 pub async fn run(
@@ -60,69 +64,54 @@ pub async fn run(
         }
     }
     let pool = Arc::new(ProviderPool::default());
-    let cache = Arc::new(cache);
     let semaphore = Arc::new(Semaphore::new(concurrency));
     let prompt_count = prompts.len();
     let test_count = tests.len();
-    let mut contexts = Vec::with_capacity(providers.len() * prompt_count * test_count);
-    for provider_index in 0..providers.len() {
-        for prompt_index in 0..prompt_count {
-            for test_index in 0..test_count {
-                contexts.push(JobContext {
-                    index: provider_index * prompt_count * test_count
-                        + prompt_index * test_count
-                        + test_index,
-                    provider_index,
-                    prompt_index,
-                    test_index,
-                });
-            }
-        }
-    }
-    let total = providers.len() * prompt_count * test_count;
+    let per_provider = prompt_count * test_count;
+    let total = providers.len() * per_provider;
     let mut jobs = JoinSet::new();
-    for context in contexts {
+    let mut results: Vec<EvalRow> = Vec::with_capacity(total);
+    let mut next_index = 0usize;
+    while next_index < total {
+        let permit = match semaphore.clone().acquire_owned().await {
+            Ok(permit) => permit,
+            Err(error) => {
+                return Err(PrufError::Config(format!(
+                    "concurrency semaphore was closed: {error}"
+                )));
+            }
+        };
+        let provider_index = next_index / per_provider;
+        let remainder = next_index % per_provider;
+        let prompt_index = remainder / test_count;
+        let test_index = remainder % test_count;
+        let context = JobContext {
+            index: next_index,
+            prompt_index,
+            test_index,
+        };
         let work = JobWork {
-            provider: providers[context.provider_index].clone(),
-            prompt: prompts[context.prompt_index].clone(),
-            test: tests[context.test_index].clone(),
+            provider: providers[provider_index].clone(),
+            prompt: prompts[prompt_index].clone(),
+            test: tests[test_index].clone(),
         };
         jobs.spawn(execute_job(
             context,
             work,
             Arc::clone(&pool),
-            Arc::clone(&cache),
-            Arc::clone(&semaphore),
+            cache.clone(),
+            permit,
             events.clone(),
         ));
+        next_index += 1;
+        while let Some(joined) = jobs.try_join_next() {
+            results.push(joined.map_err(join_error)?);
+        }
     }
-    let mut results: Vec<Option<EvalRow>> = (0..total).map(|_| None).collect();
     while let Some(joined) = jobs.join_next().await {
-        let row = match joined {
-            Ok(row) => row,
-            Err(error) => EvalRow {
-                index: usize::MAX,
-                error: Some(format!("matrix job panicked or was cancelled: {error}")),
-                passed: false,
-                ..EvalRow::default()
-            },
-        };
-        let index = row.index.min(results.len().saturating_sub(1));
-        results[index] = Some(row);
+        results.push(joined.map_err(join_error)?);
     }
-    let results: Vec<EvalRow> = results
-        .into_iter()
-        .enumerate()
-        .map(|(slot, row)| match row {
-            Some(row) => row,
-            None => EvalRow {
-                index: slot,
-                error: Some(format!("matrix job {slot} produced no result")),
-                passed: false,
-                ..EvalRow::default()
-            },
-        })
-        .collect();
+    results.sort_unstable_by_key(|row| row.index);
     let mut stats = EvalStats {
         total: results.len(),
         ..EvalStats::default()
@@ -139,8 +128,8 @@ pub async fn run(
             stats.cached += 1;
         }
         if let Some(response) = row.response.as_ref() {
-            stats.total_tokens += response.total_tokens;
-            stats.total_latency_ms += response.latency_ms;
+            stats.total_tokens = stats.total_tokens.saturating_add(response.total_tokens);
+            stats.total_latency_ms = stats.total_latency_ms.saturating_add(response.latency_ms);
             stats.total_cost_usd += response.cost_usd.unwrap_or(0.0);
         }
     }
@@ -160,20 +149,10 @@ async fn execute_job(
     context: JobContext,
     work: JobWork,
     pool: Arc<ProviderPool>,
-    cache: Arc<CacheStore>,
-    semaphore: Arc<Semaphore>,
+    cache: CacheStore,
+    permit: OwnedSemaphorePermit,
     events: Option<Sender<EvalEvent>>,
 ) -> EvalRow {
-    let permit = match semaphore.acquire().await {
-        Ok(permit) => permit,
-        Err(error) => {
-            return failed_row(
-                &context,
-                &work,
-                format!("concurrency semaphore was closed: {error}"),
-            );
-        }
-    };
     if let Some(sender) = events.as_ref() {
         let _ = sender.send(EvalEvent::JobStarted(context.index)).await;
     }
@@ -194,7 +173,7 @@ async fn evaluate_job(
     let rendered = match render_prompt(&work.prompt.raw, &work.test.vars) {
         Ok(rendered) => rendered,
         Err(error) => {
-            return failed_row(context, work, error.to_string());
+            return failed_row(context, work, work.prompt.raw.clone(), error.to_string());
         }
     };
     let request = ProviderRequest {
@@ -203,7 +182,7 @@ async fn evaluate_job(
     let (response, cached) = match pool.call(&work.provider, &request, cache).await {
         Ok(outcome) => outcome,
         Err(error) => {
-            return failed_row(context, work, error.to_string());
+            return failed_row(context, work, rendered, error.to_string());
         }
     };
     let mut assertions = Vec::with_capacity(work.test.assert.len());
@@ -252,7 +231,7 @@ async fn evaluate_job(
     }
 }
 
-fn failed_row(context: &JobContext, work: &JobWork, message: String) -> EvalRow {
+fn failed_row(context: &JobContext, work: &JobWork, prompt: String, message: String) -> EvalRow {
     EvalRow {
         index: context.index,
         provider: work
@@ -263,7 +242,7 @@ fn failed_row(context: &JobContext, work: &JobWork, message: String) -> EvalRow 
         prompt_index: context.prompt_index,
         test_index: context.test_index,
         description: work.test.description.clone(),
-        prompt: work.prompt.raw.clone(),
+        prompt,
         response: None,
         cached: false,
         assertions: Vec::new(),
