@@ -1,7 +1,8 @@
 name: "pruf"
 description: >-
   Run pruf (zero-Node.js Rust LLM evaluation engine) against a
-  promptfooconfig.yaml and produce JUnit XML plus HTML reports.
+  promptfooconfig.yaml, upload JUnit XML and HTML report artifacts, and
+  fail the job when the evaluation fails.
 author: "codercor"
 
 branding:
@@ -21,21 +22,6 @@ inputs:
     description: "pruf release tag to download."
     required: false
     default: "v0.1.0"
-  cache-path:
-    description: "Path for the pruf response cache database."
-    required: false
-    default: ".pruf-cache.redb"
-
-outputs:
-  exit-code:
-    description: "Exit code of the pruf eval run (0 = all assertions passed)."
-    value: ${{ steps.eval.outputs.exit-code }}
-  junit-report:
-    description: "Path to the generated JUnit XML report."
-    value: ${{ steps.eval.outputs.junit-report }}
-  html-report:
-    description: "Path to the generated HTML report."
-    value: ${{ steps.eval.outputs.html-report }}
 
 runs:
   using: "composite"
@@ -75,7 +61,7 @@ runs:
         esac
 
         case "$PRUF_ARCH" in
-          X86) arch="x86_64" ;;
+          X64) arch="x86_64" ;;
           ARM64) arch="aarch64" ;;
           *)
             echo "::error::Unsupported runner architecture '$PRUF_ARCH': pruf supports x86_64 and aarch64" >&2
@@ -97,19 +83,17 @@ runs:
 
         release_url="https://github.com/codercor/pruf/releases/download/${PRUF_VERSION}"
         asset="pruf-cli-${PRUF_TARGET}.tar.xz"
-        download_dir="${RUNNER_TEMP}/pruf-download"
+        download_dir="$(mktemp -d)"
         bin_dir="${RUNNER_TEMP}/pruf-bin"
-        mkdir -p "$download_dir" "$bin_dir"
+        mkdir -p "$bin_dir"
 
         echo "Downloading ${asset} from ${PRUF_VERSION}"
-        curl --fail --silent --show-error --location --retry 3 \
-          --output "${download_dir}/${asset}" \
+        curl -fsSL --retry 3 --output "${download_dir}/${asset}" \
           "${release_url}/${asset}"
-        curl --fail --silent --show-error --location --retry 3 \
-          --output "${download_dir}/SHA256SUMS" \
+        curl -fsSL --retry 3 --output "${download_dir}/SHA256SUMS" \
           "${release_url}/SHA256SUMS"
 
-        expected="$(grep " ${asset}\$" "${download_dir}/SHA256SUMS" | awk '{print $1}')"
+        expected="$(awk -v asset="$asset" '$2 == asset {print $1}' "${download_dir}/SHA256SUMS")"
         if [[ -z "$expected" ]]; then
           echo "::error::No checksum entry for ${asset} in SHA256SUMS" >&2
           exit 1
@@ -117,7 +101,7 @@ runs:
         if command -v sha256sum >/dev/null 2>&1; then
           actual="$(sha256sum "${download_dir}/${asset}" | awk '{print $1}')"
         else
-          actual="$(shasum --algorithm 256 "${download_dir}/${asset}" | awk '{print $1}')"
+          actual="$(shasum -a 256 "${download_dir}/${asset}" | awk '{print $1}')"
         fi
         if [[ "$actual" != "$expected" ]]; then
           echo "::error::Checksum mismatch for ${asset}: expected ${expected}, got ${actual}" >&2
@@ -127,9 +111,9 @@ runs:
 
         extract_dir="${download_dir}/extracted"
         mkdir -p "$extract_dir"
-        tar --extract --xz --file "${download_dir}/${asset}" --directory "$extract_dir"
+        tar -xJf "${download_dir}/${asset}" -C "$extract_dir"
         pruf_bin="$(find "$extract_dir" -type f -name pruf -print -quit)"
-        if [[ -z "$pruf_bin" ]]; then
+        if [[ -z "$pruf_bin" || "$pruf_bin" != "$extract_dir"/* ]]; then
           echo "::error::pruf binary not found inside ${asset}" >&2
           exit 1
         fi
@@ -138,38 +122,34 @@ runs:
     - name: "Run pruf eval"
       id: eval
       shell: bash
-      continue-on-error: true
       env:
         PRUF_CONFIG: ${{ inputs.config }}
         PRUF_CONCURRENCY: ${{ inputs.concurrency }}
-        PRUF_CACHE_PATH: ${{ inputs.cache-path }}
       run: |
         set -euo pipefail
 
         if [[ ! -f "$PRUF_CONFIG" ]]; then
           echo "::error::Config file not found: ${PRUF_CONFIG}" >&2
-          echo "exit-code=2" >> "$GITHUB_OUTPUT"
-          exit 0
+          exit 1
         fi
 
-        junit_report="${GITHUB_WORKSPACE}/pruf-report.xml"
-        html_report="${GITHUB_WORKSPACE}/pruf-report.html"
-
-        set +e
+        echo "::warning::The pruf JUnit and HTML reports contain prompt texts and model outputs. Only upload them to trusted locations." >&2
         pruf eval \
           --config "$PRUF_CONFIG" \
           --concurrency "$PRUF_CONCURRENCY" \
-          --cache-path "$PRUF_CACHE_PATH" \
-          --output "$junit_report" \
-          --output "$html_report"
-        pruf_exit=$?
-        set -e
-
-        echo "exit-code=${pruf_exit}" >> "$GITHUB_OUTPUT"
-        echo "junit-report=${junit_report}" >> "$GITHUB_OUTPUT"
-        echo "html-report=${html_report}" >> "$GITHUB_OUTPUT"
-        echo "pruf eval finished with exit code ${pruf_exit}"
-
-        if [[ "$pruf_exit" -ne 0 ]]; then
-          echo "::warning::pruf eval reported failures (exit code ${pruf_exit}). Reports were still written; the workflow must propagate this exit code." >&2
-        fi
+          --output "${GITHUB_WORKSPACE}/pruf-report.xml" \
+          --output "${GITHUB_WORKSPACE}/pruf-report.html"
+    - name: "Upload JUnit report"
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: pruf-junit-report
+        path: ${{ github.workspace }}/pruf-report.xml
+        if-no-files-found: warn
+    - name: "Upload HTML report"
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: pruf-html-report
+        path: ${{ github.workspace }}/pruf-report.html
+        if-no-files-found: warn

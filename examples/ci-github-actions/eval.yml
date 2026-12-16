@@ -1,18 +1,17 @@
 # Example CI workflow for pruf (https://github.com/codercor/pruf).
 #
-# Runs the pruf evaluator on every push to main and on pull requests from
-# this repository only, so untrusted fork code never runs with your secrets.
-# pruf reads provider credentials from environment variables (for example
-# OPENAI_API_KEY), never from the config file. Pass them via `env:` from
-# `secrets` on the pruf step; do not echo or upload them. The report
-# artifacts contain only evaluation results.
+# Trusted pushes to main only. pruf reads provider credentials from
+# environment variables (for example OPENAI_API_KEY), never from the config
+# file: pass them via `env:` from `secrets` on the pruf step and never echo
+# or commit them. The action uploads the JUnit and HTML report artifacts
+# (which contain prompts and model outputs) even when the evaluation fails,
+# then fails the job with the evaluation result.
 
 name: pruf eval
 
 on:
   push:
     branches: [main]
-  pull_request:
 
 permissions:
   contents: read
@@ -20,17 +19,12 @@ permissions:
 jobs:
   eval:
     name: Evaluate prompts with pruf
-    # Trusted code only: pushes and same-repo pull requests (never forks).
-    if: >-
-      github.event_name == 'push' ||
-      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
       - name: Run pruf
-        id: pruf
         uses: codercor/pruf@v0.1.0
         with:
           config: promptfooconfig.yaml
@@ -38,29 +32,3 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-
-      # Upload reports even when the evaluation fails, so failed runs stay
-      # debuggable. `!cancelled()` keeps these steps alive after a failure.
-      - name: Upload JUnit report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: pruf-junit-report
-          path: ${{ steps.pruf.outputs.junit-report }}
-          if-no-files-found: warn
-
-      - name: Upload HTML report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: pruf-html-report
-          path: ${{ steps.pruf.outputs.html-report }}
-          if-no-files-found: warn
-
-      # Propagate the pruf exit code after the uploads so the job reflects
-      # the evaluation result (0 = every assertion passed).
-      - name: Propagate pruf exit code
-        if: ${{ !cancelled() }}
-        env:
-          PRUF_EXIT_CODE: ${{ steps.pruf.outputs.exit-code }}
-        run: exit "$PRUF_EXIT_CODE"
