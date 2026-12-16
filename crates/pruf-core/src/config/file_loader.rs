@@ -141,42 +141,49 @@ fn parse_json_tests(content: &str, reference: &str) -> Result<Vec<TestCase>, Pru
     let value: Value = serde_json::from_str(content).map_err(|err| {
         PrufError::Config(format!("malformed JSON in resource `{reference}`: {err}"))
     })?;
-    json_value_to_cases(value, reference)
-}
-
-fn json_value_to_cases(value: Value, reference: &str) -> Result<Vec<TestCase>, PrufError> {
-    if value.is_object() {
-        let case = serde_json::from_value(value).map_err(|err| {
-            PrufError::Config(format!(
-                "invalid test case in resource `{reference}`: {err}"
-            ))
-        })?;
-        return Ok(vec![case]);
-    }
     let Value::Array(items) = value else {
         return Err(PrufError::Config(format!(
-            "resource `{reference}` must contain a JSON object or array of test cases"
+            "resource `{reference}` must contain a JSON array of test case objects"
         )));
     };
     let mut cases = Vec::new();
     for item in items {
-        cases.extend(json_value_to_cases(item, reference)?);
+        if !item.is_object() {
+            return Err(PrufError::Config(format!(
+                "test entries in resource `{reference}` must be JSON objects"
+            )));
+        }
+        cases.push(json_object_to_case(item, reference)?);
     }
     Ok(cases)
 }
 
+fn json_object_to_case(value: Value, reference: &str) -> Result<TestCase, PrufError> {
+    serde_json::from_value(value).map_err(|err| {
+        PrufError::Config(format!(
+            "invalid test case in resource `{reference}`: {err}"
+        ))
+    })
+}
+
 fn parse_jsonl_tests(content: &str, reference: &str) -> Result<Vec<TestCase>, PrufError> {
     let mut cases = Vec::new();
-    for line in content.lines() {
+    for (index, line) in content.lines().enumerate() {
         if line.trim().is_empty() {
             continue;
         }
+        let line_number = index + 1;
         let value: Value = serde_json::from_str(line).map_err(|err| {
             PrufError::Config(format!(
-                "malformed JSON line in resource `{reference}`: {err}"
+                "malformed JSON on line {line_number} of resource `{reference}`: {err}"
             ))
         })?;
-        cases.extend(json_value_to_cases(value, reference)?);
+        if !value.is_object() {
+            return Err(PrufError::Config(format!(
+                "line {line_number} of resource `{reference}` must be a JSON object"
+            )));
+        }
+        cases.push(json_object_to_case(value, reference)?);
     }
     Ok(cases)
 }
