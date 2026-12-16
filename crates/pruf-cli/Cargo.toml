@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage = "https://github.com/codercor/pruf"
+homepage = "https://github.com/codercor/pruf#readme"
 description = "Thin CLI frontend for pruf"
 
 [[bin]]

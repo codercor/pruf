@@ -83,9 +83,7 @@ runs:
 
         release_url="https://github.com/codercor/pruf/releases/download/${PRUF_VERSION}"
         asset="pruf-cli-${PRUF_TARGET}.tar.xz"
-        download_dir="$(mktemp -d)"
-        bin_dir="${RUNNER_TEMP}/pruf-bin"
-        mkdir -p "$bin_dir"
+        download_dir="$(mktemp -d "${RUNNER_TEMP}/pruf.XXXXXXXX")"
 
         echo "Downloading ${asset} from ${PRUF_VERSION}"
         curl -fsSL --retry 3 --output "${download_dir}/${asset}" \
@@ -93,7 +91,7 @@ runs:
         curl -fsSL --retry 3 --output "${download_dir}/SHA256SUMS" \
           "${release_url}/SHA256SUMS"
 
-        expected="$(awk -v asset="$asset" '$2 == asset {print $1}' "${download_dir}/SHA256SUMS")"
+        expected="$(awk -v asset="$asset" '$2 == asset || $2 == "*" asset {print $1}' "${download_dir}/SHA256SUMS")"
         if [[ -z "$expected" ]]; then
           echo "::error::No checksum entry for ${asset} in SHA256SUMS" >&2
           exit 1
@@ -109,22 +107,16 @@ runs:
         fi
         echo "Checksum verified for ${asset}"
 
-        extract_dir="${download_dir}/extracted"
-        mkdir -p "$extract_dir"
-        tar -xJf "${download_dir}/${asset}" -C "$extract_dir"
-        pruf_bin="$(find "$extract_dir" -type f -name pruf -print -quit)"
-        if [[ -z "$pruf_bin" || "$pruf_bin" != "$extract_dir"/* ]]; then
-          echo "::error::pruf binary not found inside ${asset}" >&2
-          exit 1
-        fi
-        install -m 0755 "$pruf_bin" "${bin_dir}/pruf"
-        echo "$bin_dir" >> "$GITHUB_PATH"
+        tar -xJf "${download_dir}/${asset}" -C "$download_dir" "pruf-cli-${PRUF_TARGET}/pruf"
+        echo "dir=$download_dir" >> "$GITHUB_OUTPUT"
+        echo "${download_dir}/pruf-cli-${PRUF_TARGET}" >> "$GITHUB_PATH"
     - name: "Run pruf eval"
       id: eval
       shell: bash
       env:
         PRUF_CONFIG: ${{ inputs.config }}
         PRUF_CONCURRENCY: ${{ inputs.concurrency }}
+        REPORT_DIR: ${{ steps.download.outputs.dir }}
       run: |
         set -euo pipefail
 
@@ -134,22 +126,22 @@ runs:
         fi
 
         echo "::warning::The pruf JUnit and HTML reports contain prompt texts and model outputs. Only upload them to trusted locations." >&2
-        pruf eval \
+        pruf eval --no-cache \
           --config "$PRUF_CONFIG" \
           --concurrency "$PRUF_CONCURRENCY" \
-          --output "${GITHUB_WORKSPACE}/pruf-report.xml" \
-          --output "${GITHUB_WORKSPACE}/pruf-report.html"
+          --output "${REPORT_DIR}/pruf-report.xml" \
+          --output "${REPORT_DIR}/pruf-report.html"
     - name: "Upload JUnit report"
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.download.outcome == 'success' }}
       uses: actions/upload-artifact@v4
       with:
         name: pruf-junit-report
-        path: ${{ github.workspace }}/pruf-report.xml
+        path: ${{ steps.download.outputs.dir }}/pruf-report.xml
         if-no-files-found: warn
     - name: "Upload HTML report"
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.download.outcome == 'success' }}
       uses: actions/upload-artifact@v4
       with:
         name: pruf-html-report
-        path: ${{ github.workspace }}/pruf-report.html
+        path: ${{ steps.download.outputs.dir }}/pruf-report.html
         if-no-files-found: warn
