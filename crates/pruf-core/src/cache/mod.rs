@@ -1,7 +1,28 @@
 use crate::PrufError;
+use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use serde_json::Value;
 use std::path::Path;
 use std::sync::Arc;
+
+const CACHE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("eval_cache");
+
+fn canonicalize(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut sorted = serde_json::Map::new();
+            for (k, v) in map {
+                sorted.insert(k.clone(), canonicalize(v));
+            }
+            Value::Object(sorted)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(canonicalize).collect()),
+        other => other.clone(),
+    }
+}
+
+fn cache_err(source: impl std::fmt::Display) -> PrufError {
+    PrufError::Cache(source.to_string())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CacheKey(String);
@@ -13,7 +34,18 @@ impl CacheKey {
         prompt: &str,
         params: &Value,
     ) -> Result<Self, PrufError> {
-        todo!()
+        let canonical = canonicalize(params);
+        let payload = serde_json::json!({
+            "provider": provider_id,
+            "model": model,
+            "prompt": prompt,
+            "params": canonical,
+        });
+        let serialized =
+            serde_json::to_vec(&payload).map_err(|err| PrufError::Cache(err.to_string()))?;
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&serialized);
+        Ok(Self(hasher.finalize().to_hex().to_string()))
     }
 }
 
@@ -30,22 +62,77 @@ pub struct CacheStats {
 
 impl CacheStore {
     pub fn open(path: &Path) -> Result<Self, PrufError> {
-        todo!()
+        let db = Database::create(path).map_err(cache_err)?;
+        let write_txn = db.begin_write().map_err(cache_err)?;
+        {
+            let _table = write_txn.open_table(CACHE_TABLE).map_err(cache_err)?;
+        }
+        write_txn.commit().map_err(cache_err)?;
+        Ok(Self {
+            db: Some(Arc::new(db)),
+        })
     }
     pub fn disabled() -> Self {
-        todo!()
+        Self { db: None }
     }
     pub fn get(&self, key: &CacheKey) -> Result<Option<Vec<u8>>, PrufError> {
-        todo!()
+        let Some(db) = self.db.as_ref() else {
+            return Ok(None);
+        };
+        let read_txn = db.begin_read().map_err(cache_err)?;
+        let table = read_txn.open_table(CACHE_TABLE).map_err(cache_err)?;
+        let hit = table
+            .get(key.0.as_str())
+            .map_err(cache_err)?
+            .map(|guard| guard.value().to_vec());
+        Ok(hit)
     }
     pub async fn put(&self, key: &CacheKey, payload: Vec<u8>) -> Result<(), PrufError> {
-        todo!()
+        let Some(db) = self.db.clone() else {
+            return Ok(());
+        };
+        let key = key.0.clone();
+        tokio::task::spawn_blocking(move || {
+            let write_txn = db.begin_write().map_err(cache_err)?;
+            {
+                let mut table = write_txn.open_table(CACHE_TABLE).map_err(cache_err)?;
+                table
+                    .insert(key.as_str(), payload.as_slice())
+                    .map_err(cache_err)?;
+            }
+            write_txn.commit().map_err(cache_err)
+        })
+        .await
+        .map_err(|err| PrufError::Cache(err.to_string()))?
     }
     pub async fn clear(&self) -> Result<(), PrufError> {
-        todo!()
+        let Some(db) = self.db.clone() else {
+            return Ok(());
+        };
+        tokio::task::spawn_blocking(move || {
+            let write_txn = db.begin_write().map_err(cache_err)?;
+            {
+                let mut table = write_txn.open_table(CACHE_TABLE).map_err(cache_err)?;
+                table.retain(|_, _| false).map_err(cache_err)?;
+            }
+            write_txn.commit().map_err(cache_err)
+        })
+        .await
+        .map_err(|err| PrufError::Cache(err.to_string()))?
     }
     pub fn stats(&self) -> Result<CacheStats, PrufError> {
-        todo!()
+        let Some(db) = self.db.as_ref() else {
+            return Ok(CacheStats::default());
+        };
+        let read_txn = db.begin_read().map_err(cache_err)?;
+        let table = read_txn.open_table(CACHE_TABLE).map_err(cache_err)?;
+        let mut stats = CacheStats::default();
+        for entry in table.iter().map_err(cache_err)? {
+            let (_, value) = entry.map_err(cache_err)?;
+            stats.entries += 1;
+            stats.payload_bytes += value.value().len() as u64;
+        }
+        Ok(stats)
     }
 }
 
