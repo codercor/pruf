@@ -8,17 +8,17 @@ Each ticket is atomic (touches **<= 3 files**), has an explicit **Definition of 
 
 ## Week 1 — Milestone 1: Config, `file://` Loader & MiniJinja Templating
 
-- [ ] **M1-T1: Core Error Types & Unknown YAML Field Diagnostics (`thiserror` + `miette`)**
+- [x] **M1-T1: Core Error Types & Unknown YAML Field Diagnostics (`thiserror` + `miette`)**
   - **Files:** `crates/pruf-core/src/error.rs`, `crates/pruf-core/src/lib.rs`
   - **DoD:** Define `PrufError` (Config, Io, Yaml, Template, Provider, Cache, Assertion, Report) with `thiserror` + `miette::Diagnostic`, plus `UnsupportedFieldWarning` with YAML dotted path and friendly `miette` help text. Unit tests verify formatting and diagnostic codes.
   - **Verification:** `cargo test -p pruf-core error`
 
-- [ ] **M1-T2: Polymorphic `promptfooconfig.yaml` Schema & Unknown-Key Collector**
+- [x] **M1-T2: Polymorphic `promptfooconfig.yaml` Schema & Unknown-Key Collector**
   - **Files:** `crates/pruf-core/src/config/mod.rs`, `crates/pruf-core/src/config/schema.rs`
   - **DoD:** Parse `description`, `prompts`, `providers`, `tests`, `defaultTest`, `disableDefaultAsserts` using `yaml_serde` and `#[serde(untagged)]` enums. Capture any unsupported keys at root/provider/prompt/test/assertion levels via `#[serde(flatten)]` and return `Vec<UnsupportedFieldWarning>`. Zero silently ignored fields.
   - **Verification:** `cargo test -p pruf-core config::schema`
 
-- [ ] **M1-T3: `file://` Resource Loader (`.txt`, `.json`, `.jsonl`, `.csv`)**
+- [x] **M1-T3: `file://` Resource Loader (`.txt`, `.json`, `.jsonl`, `.csv`)**
   - **Files:** `crates/pruf-core/src/config/file_loader.rs`, `crates/pruf-core/src/config/mod.rs`
   - **DoD:** Resolve `file://` paths relative to the config file directory. Support `.txt` prompts, `.json` test arrays/schemas, `.jsonl` line-delimited tests, and `.csv` tables (mapping columns to `vars` and optional `__expected`/`__description`). Return clear `PrufError` on missing files or unsupported extensions.
   - **Verification:** `cargo test -p pruf-core config::file_loader`
@@ -28,7 +28,7 @@ Each ticket is atomic (touches **<= 3 files**), has an explicit **Definition of 
   - **DoD:** Normalize parsed config into a resolved `EvalPlanConfig`: merge `defaultTest.vars` (test-level overrides default), append `defaultTest.assert` unless `disableDefaultAsserts: true` (at root or test level), and normalize all `PromptSpec` / `ProviderSpec` variants.
   - **Verification:** `cargo test -p pruf-core config::resolve`
 
-- [ ] **M1-T5: `minijinja` Template Engine + Custom `dump` Filter**
+- [x] **M1-T5: `minijinja` Template Engine + Custom `dump` Filter**
   - **Files:** `crates/pruf-core/src/template/mod.rs`, `crates/pruf-core/src/lib.rs`
   - **DoD:** Render string prompts and structured chat message arrays (`[{role, content}]`) using `minijinja`. Register Nunjucks-compatible `dump` filter (compact JSON and optional indent argument `dump(2)`). Cover nested vars, missing vars (lenient), and JSON escaping in unit tests.
   - **Verification:** `cargo test -p pruf-core template`
