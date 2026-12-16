@@ -5,17 +5,18 @@
 # and peak RSS between the release `pruf` binary and Node.js `promptfoo`,
 # both pointed at a loopback-only OpenAI-compatible mock server (python3 stdlib).
 #
-# Safety: no real network (loopback 127.0.0.1 only), no real credentials (an
-# ephemeral random fake key is exported as OPENAI_API_KEY), promptfoo telemetry
-# and update checks are disabled, and all subprocesses/temp files are cleaned
-# up via trap.
+# Safety: no real network (loopback 127.0.0.1 only, NO_PROXY enforced), no real
+# credentials (an ephemeral random fake key is exported as OPENAI_API_KEY),
+# promptfoo telemetry and update checks are disabled, and all subprocesses /
+# temp files are cleaned up via trap.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-PRUF_BIN="${ROOT_DIR}/target/release/pruf"
-RUNS="${PRUF_BENCH_RUNS:-5}"
+# Quoted once; all command strings inherit these exported paths verbatim.
+export PRUF_BIN="${ROOT_DIR}/target/release/pruf"
+RUNS=5
 
 log() { printf '[bench-hyperfine] %s\n' "$*"; }
 die() { printf '[bench-hyperfine] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -24,7 +25,7 @@ die() { printf '[bench-hyperfine] ERROR: %s\n' "$*" >&2; exit 1; }
 # 1. Prerequisites (report only — never install, never run benchmark if missing)
 # ---------------------------------------------------------------------------
 missing=()
-for tool in hyperfine promptfoo python3 node cargo; do
+for tool in hyperfine promptfoo python3; do
   if ! command -v "${tool}" >/dev/null 2>&1; then
     missing+=("${tool}")
   fi
@@ -49,12 +50,25 @@ case "${OS}" in
 esac
 
 # ---------------------------------------------------------------------------
-# 2. Loopback-only OpenAI-compatible mock server (python3 stdlib, ephemeral port)
+# 2. Environment: fake key, no proxies for loopback, no promptfoo phone-home
+# ---------------------------------------------------------------------------
+FAKE_KEY="bench-fake-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+export OPENAI_API_KEY="${FAKE_KEY}"
+# Never touch real credentials: the config references the env var name only.
+unset ANTHROPIC_API_KEY || true
+# Keep all traffic on loopback even if a proxy is configured globally.
+export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,${NO_PROXY}}"
+export no_proxy="${NO_PROXY}"
+# Disable promptfoo telemetry and update checks.
+export PROMPTFOO_DISABLE_TELEMETRY=1
+export PROMPTFOO_DISABLE_UPDATE_CHECK=1
+export CI=1
+
+# ---------------------------------------------------------------------------
+# 3. Loopback-only OpenAI-compatible mock server (python3 stdlib, ephemeral port)
 # ---------------------------------------------------------------------------
 MOCK_SERVER_PID=""
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pruf-bench.XXXXXX")"
-CONFIG_FILE="${TMP_DIR}/promptfooconfig.yaml"
-
 cleanup() {
   if [[ -n "${MOCK_SERVER_PID}" ]] && kill -0 "${MOCK_SERVER_PID}" 2>/dev/null; then
     kill "${MOCK_SERVER_PID}" 2>/dev/null || true
@@ -65,6 +79,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 MOCK_SERVER="${TMP_DIR}/mock_openai.py"
+MOCK_PORT_FILE="${TMP_DIR}/mock.port"
 cat > "${MOCK_SERVER}" <<'PYEOF'
 import json
 import sys
@@ -102,15 +117,13 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+# Server writes its ephemeral port to this file; loopback (127.0.0.1) only.
 server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-port_file = sys.argv[1]
-with open(port_file, "w", encoding="utf-8") as f:
+with open(sys.argv[1], "w", encoding="utf-8") as f:
     f.write(str(server.server_address[1]) + "\n")
 server.serve_forever()
 PYEOF
 
-# Server writes its ephemeral port to this file; loopback (127.0.0.1) only.
-MOCK_PORT_FILE="${TMP_DIR}/mock.port"
 python3 "${MOCK_SERVER}" "${MOCK_PORT_FILE}" > /dev/null 2>&1 &
 MOCK_SERVER_PID=$!
 
@@ -130,30 +143,27 @@ if [[ -z "${MOCK_PORT}" ]] || ! [[ "${MOCK_PORT}" =~ ^[0-9]+$ ]]; then
 fi
 MOCK_BASE_URL="http://127.0.0.1:${MOCK_PORT}/v1"
 
-# Wait until the server answers (loopback only).
+# Wait until the server answers (loopback only); fail on exhaustion.
+server_ready=0
 for _ in $(seq 1 50); do
   if python3 - <<PYEOF >/dev/null 2>&1
 import urllib.request
 urllib.request.urlopen("http://127.0.0.1:${MOCK_PORT}/v1/chat/completions", data=b"{}", timeout=1)
 PYEOF
-  then break; fi
+  then server_ready=1; break; fi
   sleep 0.1
 done
+if [[ "${server_ready}" -ne 1 ]]; then
+  die "loopback mock server on ${MOCK_BASE_URL} never became ready"
+fi
 log "mock OpenAI-compatible server on ${MOCK_BASE_URL}"
 
 # ---------------------------------------------------------------------------
-# 3. Ephemeral random fake API key + shared benchmark config
+# 4. Shared 100-case benchmark config (env-var references only)
 # ---------------------------------------------------------------------------
-FAKE_KEY="bench-fake-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
-export OPENAI_API_KEY="${FAKE_KEY}"
-# Never touch real credentials: the config references the env var name only.
-unset ANTHROPIC_API_KEY
-
-# Disable promptfoo telemetry and update checks.
-export PROMPTFOO_DISABLE_TELEMETRY=1
-export PROMPTFOO_DISABLE_UPDATE_CHECK=1
-export CI=1
-
+CONFIG_FILE="${TMP_DIR}/promptfooconfig.yaml"
+# Exported so the inner shell used by hyperfine expands it safely (spaces etc.).
+export CONFIG_FILE
 {
   printf 'description: pruf vs promptfoo local mock benchmark\n'
   printf 'prompts:\n  - "Answer: {{ q }}"\n'
@@ -169,40 +179,59 @@ export CI=1
 } > "${CONFIG_FILE}"
 log "wrote 100-case config to ${CONFIG_FILE}"
 
+# Single working directory for every benchmark command below.
+cd "${TMP_DIR}"
+
 # ---------------------------------------------------------------------------
-# 4. Benchmarks
+# 5. Benchmarks
 # ---------------------------------------------------------------------------
+BENCH_FAILURES=()
+
 log "[1/3] cold startup latency"
 hyperfine --warmup 3 \
   --command-name 'pruf --version' \
   --command-name 'promptfoo --version' \
-  "${PRUF_BIN} --version" \
+  '"${PRUF_BIN}" --version' \
   'promptfoo --version'
 
 log "[2/3] 100-case mock eval throughput (--no-cache, -j 16)"
 hyperfine --warmup 1 --runs "${RUNS}" \
   --command-name 'pruf eval' \
   --command-name 'promptfoo eval' \
-  "cd '${TMP_DIR}' && OPENAI_API_KEY='${FAKE_KEY}' '${PRUF_BIN}' eval -c '${CONFIG_FILE}' --no-cache -j 16" \
-  "cd '${TMP_DIR}' && OPENAI_API_KEY='${FAKE_KEY}' PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE_CHECK=1 promptfoo eval -c '${CONFIG_FILE}' --no-cache -j 16"
+  '"${PRUF_BIN}" eval -c "${CONFIG_FILE}" --no-cache -j 16' \
+  'promptfoo eval -c "${CONFIG_FILE}" --no-cache -j 16'
 
 log "[3/3] peak RSS (single 100-case run under /usr/bin/time)"
-( cd "${TMP_DIR}" && OPENAI_API_KEY="${FAKE_KEY}" /usr/bin/time "${TIME_RSS_ARGS[@]}" \
-    "${PRUF_BIN}" eval -c "${CONFIG_FILE}" --no-cache -j 16 ) \
-  > "${TMP_DIR}/pruf-rss.txt" 2>&1 || log "pruf RSS run exited non-zero (see ${TMP_DIR}/pruf-rss.txt)"
-( cd "${TMP_DIR}" && OPENAI_API_KEY="${FAKE_KEY}" \
-    PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE_CHECK=1 \
-    /usr/bin/time "${TIME_RSS_ARGS[@]}" \
-    promptfoo eval -c "${CONFIG_FILE}" --no-cache -j 16 ) \
-  > "${TMP_DIR}/promptfoo-rss.txt" 2>&1 || log "promptfoo RSS run exited non-zero (see ${TMP_DIR}/promptfoo-rss.txt)"
-
-for pair in "pruf:${TMP_DIR}/pruf-rss.txt" "promptfoo:${TMP_DIR}/promptfoo-rss.txt"; do
-  name="${pair%%:*}"
-  file="${pair#*:}"
-  if [[ -f "${file}" ]]; then
-    rss="$(grep -i "${RSS_LABEL}" "${file}" | head -n 1 || true)"
-    log "${name} peak RSS: ${rss:-not reported}"
+run_rss() {
+  local name="$1"; shift
+  local out_file="${TMP_DIR}/${name}-rss.txt"
+  if ! /usr/bin/time "${TIME_RSS_ARGS[@]}" "$@" > "${out_file}" 2>&1; then
+    BENCH_FAILURES+=("${name} RSS run exited non-zero")
   fi
-done
+  local rss
+  rss="$(grep -i "${RSS_LABEL}" "${out_file}" | head -n 1 || true)"
+  if [[ -z "${rss}" ]]; then
+    BENCH_FAILURES+=("${name} peak RSS not reported by /usr/bin/time")
+  else
+    log "${name} peak RSS: ${rss}"
+  fi
+}
+run_rss pruf "${PRUF_BIN}" eval -c "${CONFIG_FILE}" --no-cache -j 16
+run_rss promptfoo promptfoo eval -c "${CONFIG_FILE}" --no-cache -j 16
+
+# Print useful diagnostics before cleanup removes the temp files.
+if [[ "${#BENCH_FAILURES[@]}" -gt 0 ]]; then
+  printf '[bench-hyperfine] ERROR: benchmark incomplete: %s\n' \
+    "${BENCH_FAILURES[*]}" >&2
+  for pair in "pruf:${TMP_DIR}/pruf-rss.txt" "promptfoo:${TMP_DIR}/promptfoo-rss.txt"; do
+    name="${pair%%:*}"
+    file="${pair#*:}"
+    if [[ -f "${file}" ]]; then
+      printf '[bench-hyperfine] --- last lines of %s output (%s) ---\n' "${name}" "${file}" >&2
+      tail -n 20 "${file}" >&2 || true
+    fi
+  done
+  exit 1
+fi
 
 log "benchmark complete"
