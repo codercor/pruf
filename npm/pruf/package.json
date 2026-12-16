@@ -1,0 +1,37 @@
+{
+  "name": "pruf-eval",
+  "version": "0.1.0",
+  "description": "pruf — drop-in Rust LLM evaluation engine for promptfooconfig.yaml (thin launcher; platform binaries ship as optionalDependencies)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codercor/pruf.git",
+    "bugs": {
+      "url": "https://github.com/codercor/pruf/issues"
+    },
+    "homepage": "https://github.com/codercor/pruf#readme"
+  },
+  "bin": {
+    "pruf": "bin/pruf.js"
+  },
+  "files": [
+    "bin/"
+  ],
+  "engines": {
+    "node": ">=16"
+  },
+  "optionalDependencies": {
+    "pruf-eval-darwin-arm64": "0.1.0",
+    "pruf-eval-darwin-x64": "0.1.0",
+    "pruf-eval-linux-x64": "0.1.0",
+    "pruf-eval-linux-arm64": "0.1.0",
+    "pruf-eval-win32-x64": "0.1.0"
+  },
+  "keywords": [
+    "llm",
+    "eval",
+    "promptfoo",
+    "testing",
+    "ci"
+  ]
+}
