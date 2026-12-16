@@ -10,6 +10,7 @@ pub fn evaluate(assertion: &Assertion, output: &str) -> Result<AssertionResult, 
                 Err(err) => (false, format!("output is not valid JSON: {err}")),
             };
             Ok(AssertionResult {
+                kind: assertion.kind.clone(),
                 passed,
                 score: if passed { 1.0 } else { 0.0 },
                 weight,
@@ -30,6 +31,7 @@ pub fn evaluate(assertion: &Assertion, output: &str) -> Result<AssertionResult, 
                 Ok(value) => value,
                 Err(err) => {
                     return Ok(AssertionResult {
+                        kind: assertion.kind.clone(),
                         passed: false,
                         score: 0.0,
                         weight,
@@ -42,6 +44,7 @@ pub fn evaluate(assertion: &Assertion, output: &str) -> Result<AssertionResult, 
                 Err(err) => (false, format!("schema validation failed: {err}")),
             };
             Ok(AssertionResult {
+                kind: assertion.kind.clone(),
                 passed,
                 score: if passed { 1.0 } else { 0.0 },
                 weight,

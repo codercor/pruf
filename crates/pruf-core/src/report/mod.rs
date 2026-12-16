@@ -72,6 +72,7 @@ pub(super) fn sample() -> EvalReport {
                 ..Default::default()
             }),
             assertions: vec![AssertionResult {
+                kind: hostile.into(),
                 passed: i == 0,
                 score: 0.5,
                 weight: 1.0,

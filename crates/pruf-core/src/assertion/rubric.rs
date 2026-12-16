@@ -141,6 +141,7 @@ pub async fn evaluate(
             .map(|threshold| verdict.score >= threshold)
             .unwrap_or(true);
     Ok(AssertionResult {
+        kind: assertion.kind.clone(),
         passed,
         score: verdict.score,
         weight,

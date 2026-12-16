@@ -118,6 +118,7 @@ pub fn evaluate(
         }
     };
     Ok(AssertionResult {
+        kind: assertion.kind.clone(),
         passed,
         score: if passed { 1.0 } else { 0.0 },
         weight,
@@ -253,6 +254,7 @@ mod tests {
     #[test]
     fn weights_are_normalized() {
         let results = [(true, 3.0), (false, 1.0)].map(|(passed, weight)| AssertionResult {
+            kind: "equals".into(),
             passed,
             score: if passed { 1.0 } else { 0.0 },
             weight,

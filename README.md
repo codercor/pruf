@@ -61,9 +61,11 @@ Our local Ollama run printed this summary.
 3 passed, 0 failed, 0 errors out of 3 (100.0%) | 0 cached | 955 tokens | avg 5818 ms/job | cost $0.000000
 ```
 
-Open `report.html` in a browser. Search for a prompt or expand a row to inspect the answer and each assertion, even offline.
+Open `report.html` in a browser. Search prompts and outputs, filter by outcome or cache hit, and expand a row to inspect each assertion. The report works offline in light and dark mode.
 
-![Offline pruf report with three passing Ollama cases, search and status filters](docs/quickstart.png)
+**Report preview** · This example uses synthetic tickets and model responses. The expanded case shows why a valid JSON response failed the priority check.
+
+![Dark-mode pruf report showing four passes, one cache hit, and a failed check because the model marked an outage as normal instead of urgent](docs/quickstart.png)
 
 ## Installation
 

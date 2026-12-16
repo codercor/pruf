@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AssertionResult {
+    #[serde(rename = "type", default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
     pub passed: bool,
     pub score: f64,
     pub weight: f64,
@@ -40,6 +42,7 @@ pub async fn evaluate_assertion(
         None => dispatch(assertion, response, vars, pool, cache).await?,
     };
     if negated.is_some() {
+        result.kind.clone_from(&assertion.kind);
         result.passed = !result.passed;
         result.score = 1.0 - result.score;
         result.reason = format!("negated `{}`: {}", assertion.kind, result.reason);
@@ -88,6 +91,7 @@ mod tests {
             )
             .await
             .unwrap();
+            assert_eq!(r.kind, a.kind);
             assert_eq!(r.passed, expected);
             assert_eq!(r.score, if expected { 1.0 } else { 0.0 });
         }
