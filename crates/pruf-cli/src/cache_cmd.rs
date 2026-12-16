@@ -1,9 +1,25 @@
 use super::CacheAction;
 use pruf_core::PrufError;
+use pruf_core::cache::CacheStore;
 use std::path::Path;
 
 pub(super) async fn run(action: CacheAction, path: &Path) -> Result<String, PrufError> {
-    todo!()
+    let store = CacheStore::open(path)?;
+    match action {
+        CacheAction::Stats => {
+            let stats = store.stats()?;
+            Ok(format!(
+                "cache: {} entries, {} payload bytes ({})",
+                stats.entries,
+                stats.payload_bytes,
+                path.display()
+            ))
+        }
+        CacheAction::Clear => {
+            store.clear().await?;
+            Ok(format!("cache cleared ({})", path.display()))
+        }
+    }
 }
 
 #[cfg(test)]
