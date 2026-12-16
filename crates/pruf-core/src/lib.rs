@@ -4,8 +4,10 @@
 //! `comfy-table`, `owo-colors`). Business logic is implemented milestone by
 //! milestone according to `ROADMAP.md` and `ARCHITECTURE.md`.
 
+pub mod cache;
 pub mod config;
 pub mod error;
+pub mod provider;
 pub mod template;
 pub use error::{PrufError, UnsupportedFieldWarning};
 
