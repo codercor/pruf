@@ -19,3 +19,6 @@ tap = "codercor/homebrew-tap"
 publish-jobs = ["homebrew"]
 formula = "pruf"
 checksum = "sha256"
+# The release workflow contains intentional local customizations
+# (SHA256SUMS alias step, ubuntu-latest runners); don't error on them.
+allow-dirty = ["ci"]
