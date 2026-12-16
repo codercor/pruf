@@ -100,12 +100,12 @@ Windows x64 users can download the PowerShell installer from the [release page](
 
 | Measurement | pruf 0.1.0 | promptfoo 0.128.0 |
 | --- | --- | --- |
-| `--version` startup, warm filesystem (mean) | 4.6 ms | 708.5 ms |
-| 100-case loopback eval, `-j 16 --no-cache` (mean, 5 runs) | 9.210 s | 1.072 s |
-| Peak RSS, single 100-case eval under `/usr/bin/time -l` | 13.4 MiB | 263.4 MiB |
-| macOS arm64 release binary | 19.8 MiB (20,764,400 bytes) | — |
+| `--version` startup, warm filesystem (mean) | 3.4 ms | 667.5 ms |
+| 100-case loopback eval, `-j 16 --no-cache` (mean, 5 runs) | 19.9 ms | 1,009.5 ms |
+| Peak RSS, single 100-case eval under `/usr/bin/time -l` | 13.8 MiB | 262.6 MiB |
+| macOS arm64 release binary | 19.8 MiB (20,768,080 bytes) | — |
 
-**Promptfoo finished the mock eval faster.** After an initial burst, pruf allows 10 requests per second per provider. `-j 16` sets the number of concurrent jobs and leaves that limit in place. The loopback server returns a fixed answer, so these timings exclude model inference.
+The 100-case run measures the whole CLI invocation, including startup. The loopback server returns a fixed answer, so these timings exclude model inference. The script verified all 1,400 requests across warmups, timed runs and RSS checks.
 
 Measured on an Apple M4 Pro with 24 GiB RAM, macOS 27.2.1 arm64, Rust 1.100.1 and Node.js 26.7.0. Hyperfine 2.0.0 launched fresh processes with a warm filesystem. Both CLIs used the same 100 cases and a local OpenAI-compatible endpoint. Promptfoo also used `--no-write` to skip result storage. Package installation time is excluded.
 
@@ -115,6 +115,19 @@ To [reproduce](scripts/bench-hyperfine.sh), install Hyperfine, Python 3 and npm,
 cargo build --release --locked
 npx --yes --package=promptfoo@0.128.0 -- bash scripts/bench-hyperfine.sh
 ```
+
+## Concurrency and rate limits
+
+`pruf eval -j 16` runs up to 16 jobs at once. By default there’s no requests-per-second cap. To set a quota for one provider, add `rateLimitRps` (also accepted as `requestsPerSecond`) under its `config`.
+
+```yaml
+providers:
+  - id: openai:chat:gpt-4o-mini
+    config:
+      rateLimitRps: 5
+```
+
+`pruf eval -j 16 --rate-limit 5` overrides the YAML rate for each provider in the evaluation matrix. Set a judge’s rate separately in its provider config. Rates must be positive integers. A provider can burst up to its quota, then replenishes permits throughout the second. Retries count toward the quota. Cache hits are free.
 
 ## Promptfoo compatibility (v0.1.0)
 

@@ -19,8 +19,9 @@ Rust binary and no Node.js runtime.
 - Prompt rendering with `minijinja`, including a Nunjucks-compatible `dump`
   filter (compact JSON, optional indent argument).
 - `Provider x Prompt x Test` evaluation matrix with parallel jobs (`-j`),
-  `governor` rate limiting, and `backon` exponential retry on transient
-  errors (429/5xx/timeout).
+  opt-in `governor` rate limits via provider `config.rateLimitRps` or
+  `pruf eval --rate-limit <RPS>`, and `backon` exponential retry on transient
+  errors (429/5xx/timeout). There is no default requests-per-second cap.
 - Providers: `openai:chat:*` (with custom `apiBaseUrl` / `apiKeyEnvar`),
   `anthropic:messages:*`, and `ollama:*`.
 - Embedded response cache keyed with `blake3` and stored in `redb`
@@ -34,5 +35,13 @@ Rust binary and no Node.js runtime.
   HTML report (`pruf view`).
 - CI-friendly exit codes: 0 on passing assertions, non-zero on failures or
   errors (`--fail-on-error` to surface the first job error).
+
+### Performance
+
+On an Apple M4 Pro, the [100-case loopback benchmark](README.md#benchmark)
+averaged 19.9 ms for pruf and 1,009.5 ms for Promptfoo 0.128.0 with
+`-j 16 --no-cache`. Mean `--version` startup was 3.4 ms vs 667.5 ms.
+Peak eval RSS was 13.8 MiB vs 262.6 MiB. The macOS arm64 release binary
+was 19.8 MiB (20,768,080 bytes).
 
 [0.1.0]: https://github.com/codercor/pruf/releases/tag/v0.1.0

@@ -62,6 +62,8 @@ pub struct ProviderMapBody {
 pub struct ProviderConfig {
     pub api_base_url: Option<String>,
     pub api_key_envar: Option<String>,
+    #[serde(alias = "requestsPerSecond")]
+    pub rate_limit_rps: Option<std::num::NonZeroU32>,
     pub temperature: Option<f64>,
     #[serde(alias = "max_tokens")]
     pub max_tokens: Option<u32>,
@@ -274,6 +276,17 @@ fn collect_test_case_paths(paths: &mut Vec<String>, test_case: &TestCase, prefix
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_rate_limit_is_optional_and_positive() {
+        assert_eq!(ProviderConfig::default().rate_limit_rps, None);
+        for key in ["rateLimitRps", "requestsPerSecond"] {
+            let config: ProviderConfig = yaml_serde::from_str(&format!("{key}: 7")).unwrap();
+            assert_eq!(config.rate_limit_rps.unwrap().get(), 7);
+            assert!(yaml_serde::from_str::<ProviderConfig>(&format!("{key}: 0")).is_err());
+        }
+    }
+
     const MIXED: &str = r#"
 description: multilingual
 prompts: ['{{name}}', {raw: hello, label: hi, typo: 1}, [{role: user, content: ok}]]

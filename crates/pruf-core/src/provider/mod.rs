@@ -8,7 +8,6 @@ use crate::cache::CacheKey;
 use crate::config::ResolvedProvider;
 use middleware::ResilientProvider;
 use serde::{Deserialize, Serialize};
-use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
 use std::{future::Future, pin::Pin};
@@ -95,7 +94,8 @@ impl ProviderPool {
         spec: &ResolvedProvider,
         params: &serde_json::Value,
     ) -> Result<Arc<dyn Provider>, PrufError> {
-        let pool_key = format!("{}\0{}", spec.id, params);
+        // Quotas affect the shared limiter, but never the response cache key.
+        let pool_key = format!("{}\0{}\0{:?}", spec.id, params, spec.config.rate_limit_rps);
         let mut guard = self.providers.lock().map_err(|_| PrufError::Provider {
             message: "provider pool lock poisoned".to_string(),
             status: None,
@@ -187,7 +187,7 @@ impl ProviderRegistry {
         };
         Ok(Arc::new(ResilientProvider::new(
             inner,
-            NonZeroU32::new(10).ok_or_else(invalid)?,
+            spec.config.rate_limit_rps,
             3,
         )))
     }
@@ -251,6 +251,53 @@ mod tests {
             };
             assert_eq!(req.messages(), vec![json!({"role":"user","content":text})]);
         }
+    }
+
+    #[tokio::test]
+    async fn pool_only_throttles_providers_with_a_configured_rate() {
+        use crate::cache::CacheStore;
+        use crate::config::{resolve, schema::PromptfooConfig};
+        use std::time::Instant;
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"message":{"content":"ok"}})),
+            )
+            .expect(52)
+            .mount(&server)
+            .await;
+        let yaml = format!(
+            "prompts: [hi]
+providers:
+  - id: ollama:test
+    config: {{apiBaseUrl: '{0}'}}
+  - id: ollama:test
+    config: {{apiBaseUrl: '{0}', rateLimitRps: 1}}",
+            server.uri()
+        );
+        let plan = resolve(PromptfooConfig::parse(&yaml).unwrap()).unwrap();
+        let pool = ProviderPool::default();
+        let cache = CacheStore::disabled();
+        let request = ProviderRequest {
+            prompt: "hi".into(),
+        };
+        let start = Instant::now();
+        for _ in 0..50 {
+            pool.call(&plan.providers[0], &request, &cache)
+                .await
+                .unwrap();
+        }
+        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(plan.warnings.is_empty());
+
+        let start = Instant::now();
+        for _ in 0..2 {
+            pool.call(&plan.providers[1], &request, &cache)
+                .await
+                .unwrap();
+        }
+        assert!(start.elapsed() >= Duration::from_millis(900));
     }
 
     #[tokio::test]

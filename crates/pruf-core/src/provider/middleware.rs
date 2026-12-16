@@ -21,19 +21,19 @@ fn is_retryable(err: &PrufError) -> bool {
 
 pub struct ResilientProvider {
     inner: Arc<dyn Provider>,
-    limiter: DefaultDirectRateLimiter,
+    limiter: Option<DefaultDirectRateLimiter>,
     max_retries: usize,
 }
 
 impl ResilientProvider {
     pub fn new(
         inner: Arc<dyn Provider>,
-        requests_per_second: NonZeroU32,
+        requests_per_second: Option<NonZeroU32>,
         max_retries: usize,
     ) -> Self {
         Self {
             inner,
-            limiter: RateLimiter::direct(Quota::per_second(requests_per_second)),
+            limiter: requests_per_second.map(|rps| RateLimiter::direct(Quota::per_second(rps))),
             max_retries,
         }
     }
@@ -47,10 +47,11 @@ impl Provider for ResilientProvider {
                 .with_max_delay(Duration::from_secs(10))
                 .with_max_times(self.max_retries)
                 .with_jitter();
-            let limiter = &self.limiter;
             let inner = self.inner.as_ref();
             (|| async {
-                limiter.until_ready().await;
+                if let Some(limiter) = &self.limiter {
+                    limiter.until_ready().await;
+                }
                 inner.call(request).await
             })
             .retry(backoff)
@@ -97,12 +98,13 @@ mod tests {
 
     #[tokio::test]
     async fn retries_only_transient_statuses_and_bounds_attempts() {
-        for (status, failures, retries, success) in [
-            (429, 2, 2, true),
-            (503, 1, 1, true),
-            (401, 1, 3, false),
-            (400, 1, 3, false),
-            (500, 2, 1, false),
+        for (status, failures, retries, success, limit) in [
+            (429, 2, 2, true, None),
+            (429, 1, 1, true, Some(NonZeroU32::MIN)),
+            (503, 1, 1, true, None),
+            (401, 1, 3, false, None),
+            (400, 1, 3, false, None),
+            (500, 2, 1, false, None),
         ] {
             let server = MockServer::start().await;
             Mock::given(method("GET"))
@@ -116,17 +118,17 @@ mod tests {
                 .expect(u64::from(success))
                 .mount(&server)
                 .await;
-            let provider = ResilientProvider::new(
-                Arc::new(Endpoint(server.uri())),
-                NonZeroU32::new(20).unwrap(),
-                retries,
-            );
+            let provider = ResilientProvider::new(Arc::new(Endpoint(server.uri())), limit, retries);
+            let start = Instant::now();
             let result = provider
                 .call(&ProviderRequest {
                     prompt: String::new(),
                 })
                 .await;
             assert_eq!(result.is_ok(), success, "{status}");
+            if limit.is_some() {
+                assert!(start.elapsed() >= Duration::from_millis(900));
+            }
         }
     }
 
@@ -138,7 +140,8 @@ mod tests {
             .expect(2)
             .mount(&server)
             .await;
-        let provider = ResilientProvider::new(Arc::new(Endpoint(server.uri())), NonZeroU32::MIN, 0);
+        let provider =
+            ResilientProvider::new(Arc::new(Endpoint(server.uri())), Some(NonZeroU32::MIN), 0);
         let req = ProviderRequest {
             prompt: String::new(),
         };

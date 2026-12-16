@@ -41,6 +41,9 @@ struct EvalArgs {
     config: PathBuf,
     #[arg(short = 'j', long, default_value_t = 4)]
     concurrency: usize,
+    /// Override requests per second for each evaluation provider (unlimited by default).
+    #[arg(long, value_name = "RPS")]
+    rate_limit: Option<std::num::NonZeroU32>,
     /// Write a .json, .xml or .html report. Repeat for multiple formats.
     #[arg(short, long)]
     output: Vec<PathBuf>,
@@ -94,6 +97,18 @@ fn report_error(error: pruf_core::PrufError) -> ExitCode {
 mod tests {
     use super::*;
     use clap::CommandFactory;
+
+    #[test]
+    fn eval_rate_limit_requires_positive_rps() {
+        let Command::Eval(args) = Cli::try_parse_from(["pruf", "eval", "--rate-limit", "5"])
+            .unwrap()
+            .command
+        else {
+            panic!("expected eval");
+        };
+        assert_eq!(args.rate_limit.unwrap().get(), 5);
+        assert!(Cli::try_parse_from(["pruf", "eval", "--rate-limit", "0"]).is_err());
+    }
 
     #[test]
     fn cli_definition_is_valid() {

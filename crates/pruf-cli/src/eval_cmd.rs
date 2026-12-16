@@ -26,7 +26,12 @@ pub(super) async fn run(args: EvalArgs) -> Result<u8, PrufError> {
     for path in &args.output {
         validate_output_extension(path)?;
     }
-    let plan = load_config(&args.config)?;
+    let mut plan = load_config(&args.config)?;
+    if let Some(rps) = args.rate_limit {
+        for provider in &mut plan.providers {
+            provider.config.rate_limit_rps = Some(rps);
+        }
+    }
     let total = (plan.providers.len() as u64)
         .saturating_mul(plan.prompts.len() as u64)
         .saturating_mul(plan.tests.len() as u64);
