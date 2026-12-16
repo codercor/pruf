@@ -114,7 +114,9 @@ Each ticket is atomic (touches **<= 3 files**), has an explicit **Definition of 
 
 ## v0.1.0 Distribution & Release Checklist (Post-Freeze)
 
-- [ ] **Binary Releases (`cargo-dist`):** Configure `cargo-dist` in `Cargo.toml` for macOS (`aarch64`/`x86_64`), Linux (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`), and Windows (`x86_64-pc-windows-msvc`) static binaries + GitHub Releases + Homebrew tap + shell/PowerShell installers.
-- [ ] **Python / `uvx` Distribution (`maturin` / PyPI):** Add thin `pyproject.toml` using `maturin` (`bindings = "bin"`) so Python/ML teams can run `uvx pruf eval` or `pip install pruf` with zero Node.js runtime.
-- [ ] **Node / CI Drop-In (`npm` thin wrapper):** Publish minimal `pruf` npm package dispatching to platform-specific optionalDependencies prebuilt static binaries (`@pruf/darwin-arm64`, `@pruf/linux-x64-musl`, etc.) for `npx pruf eval`.
-- [ ] **GitHub Action (`action.yml`):** Composite GitHub Action downloading the verified checksummed `pruf` release binary, running `pruf eval`, uploading JUnit XML + static HTML artifact, and enforcing the CI exit-code gate.
+These checks cover packaging and local validation. Public releases, the tap push, live GitHub Actions runs and registry uploads require the [publication steps](docs/LAUNCH_KIT.md#publishing-v010).
+
+- [x] **Binary releases** — `dist-workspace.toml` and the Cargo dist profile target macOS arm64/x64, Linux musl arm64/x64 and Windows x64. The release workflow publishes checksums, shell and PowerShell installers, and a Homebrew formula.
+- [x] **Python / uvx** — maturin packages the native executable as `pruf-eval`. Run `uvx --from pruf-eval pruf eval` after publication.
+- [x] **npm** — `pruf-eval` dispatches to platform binaries via pinned optional dependencies. Run `npx --yes --package=pruf-eval -- pruf eval` after publication.
+- [x] **GitHub Action** — `action.yml` verifies the release checksum, runs the evaluation on Linux or macOS, uploads JUnit and HTML reports and fails the job on a nonzero exit.

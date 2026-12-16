@@ -1,95 +1,146 @@
 # pruf v0.1.0 Launch Kit
 
-Ready-to-post drafts. Every number comes from measurements on this machine (macOS 27.2.1, Apple M4 Pro, 24 GiB, arm64, Rust 1.100.1, Node 26.7.0, pruf 0.1.0 release build, promptfoo 0.128.0 via npm, hyperfine 2.0.0). The loopback eval numbers come from `scripts/bench-hyperfine.sh`, which points both tools at a mock OpenAI-compatible server on 127.0.0.1.
+Use these drafts once the release is public. [Publication steps](#publishing-v010) are at the end. The [benchmark table and reproduction commands](../README.md#benchmark) cover the macOS arm64 release build and Promptfoo 0.128.0 on the same M4 Pro.
 
 ## Show HN
 
-**Title:** Show HN: Pruf – a Rust binary that runs your promptfooconfig.yaml evals
+**Show HN: Pruf – Run Promptfoo YAML evaluations with a single Rust binary**
 
-**Link:** `https://github.com/codercor/pruf`
+https://github.com/codercor/pruf
 
-**First comment:**
+### First comment
 
-pruf runs a supported subset of promptfooconfig.yaml (prompts, providers, tests, defaultTest, `file://` datasets for .txt/.json/.jsonl/.csv) as a single 19.8 MiB release build on macOS arm64. The provider x prompt x test matrix runs in parallel with `-j`, each provider is rate limited to 10 requests per second with an initial burst, retries use exponential backoff, and an on-disk cache (blake3 + redb) skips unchanged cells on repeat runs. Output is a terminal table plus JSON, JUnit XML or a single-file HTML report, with a non-zero exit code on failure.
+I built pruf for a fairly small job. Given a set of prompts and test cases, run them against one or more models, fail CI if the assertions fail, and leave a report I can open without starting a server.
 
-The quickest way to see it work is the local quickstart, which needs a running Ollama.
+It reads a subset of promptfooconfig.yaml. OpenAI Chat, Anthropic Messages and Ollama work today. You can use string checks, JSON Schema or an LLM judge. If your suite calls JS or Python, pruf can't run those parts.
 
+From a checkout with pruf and Ollama installed, try this.
+
+    ollama pull qwen3-vl:2b
     cd examples/quickstart
-    pruf eval -c promptfooconfig.yaml -o report.html
+    pruf eval -o report.html
 
-Providers are `openai:chat:*` (with custom `apiBaseUrl`/`apiKeyEnvar`), `anthropic:messages:*` and `ollama:*`. The assertion subset is equals, contains, icontains, contains-any, contains-all, regex, is-json, json-schema, latency, cost, llm-rubric, and a `not-` prefix that negates any of them.
+One tradeoff showed up in the benchmarks. On my M4 Pro, --version took 4.6 ms for pruf and 708.5 ms for Promptfoo 0.128.0. Peak RSS for 100 mock cases was 13.4 vs 263.4 MiB. Promptfoo ran those cases faster, 1.072 s vs 9.210 s. Even at 16 concurrent jobs, pruf limits each provider to 10 requests per second after an initial burst. The benchmark script is in the repo.
 
-Measured against promptfoo 0.128.0 with hyperfine. Fresh process startup on a warm filesystem: 4.6 ms vs 708.5 ms. A 100-case eval against a loopback mock with `-j 16 --no-cache`, 5 runs: 9.210 s vs 1.072 s, because pruf's per-provider rate limit binds throughput even at high `-j`. Peak RSS for that eval: 13.4 MiB vs 263.4 MiB. Reproduce with `cargo build --release --locked`, then `npx --yes --package=promptfoo@0.128.0 -- bash scripts/bench-hyperfine.sh`.
-
-I would like feedback on the assertion subset — which promptfoo assertions do you rely on in CI that are missing here, and are there config fields you would refuse to migrate without?
+If you already use Promptfoo in CI, which assertion or config field would you miss first?
 
 ## r/rust
 
-**Title:** pruf 0.1.0 — single-binary LLM evals with bounded concurrency, an embedded cache and hermetic tests
+**pruf 0.1.0 — A Rust CLI for LLM evaluations with bounded concurrency and an embedded cache**
 
-**Body:**
+[Source and benchmarks](https://github.com/codercor/pruf) · MIT
 
-pruf 0.1.0 is a Rust CLI that runs a subset of promptfooconfig.yaml (prompts, providers, tests, defaultTest, `file://` datasets) in one 19.8 MiB release build on macOS arm64.
+I released a Rust runner for a subset of `promptfooconfig.yaml`. The macOS arm64 release build is 19.8 MiB. A single invocation can write JSON, JUnit and standalone HTML.
 
-The parts that may interest this sub are the internals. Concurrency is a tokio matrix over provider x prompt x test, bounded by a governor rate limiter at 10 requests per second per provider with an initial burst, so `-j 16` raises parallelism against the quota rather than unbounded request pressure. Failures retry through backon with exponential backoff on 429/5xx/timeouts. The cache hashes each request with blake3 into a redb store, so a rerun after a prompt tweak only re-calls the cells that changed, and `--no-cache` forces fresh calls.
+Two limits interact in the runner. A Tokio semaphore bounds in-flight jobs across the provider × prompt × test matrix. Each provider also has a governor quota of 10 requests per second. Transient failures retry with exponential backoff and take another permit from the rate limiter.
 
-Every HTTP test runs against wiremock, asserting exact request shape and response parsing, so `cargo test` makes zero network calls. The workspace forbids `unsafe`, the core library contains no `unwrap` or `expect` outside tests, and HTTP uses reqwest with rustls.
+That distinction shows up with a fast loopback mock. At `-j 16 --no-cache`, 100 cases averaged 9.210 s for pruf and 1.072 s for Promptfoo 0.128.0 over five runs on an M4 Pro. Peak RSS in a separate run was 13.4 vs 263.4 MiB. I'd be interested in how others set quotas when local and hosted models share a queue.
 
-Measured with hyperfine against promptfoo 0.128.0. Startup: 4.6 ms vs 708.5 ms. 100-case loopback eval, `-j 16 --no-cache`, 5 runs: 9.210 s vs 1.072 s, accounted for by the per-provider rate limit. Peak RSS: 13.4 MiB vs 263.4 MiB. Repro is `cargo build --release --locked` then `npx --yes --package=promptfoo@0.128.0 -- bash scripts/bench-hyperfine.sh`.
-
-Repo: https://github.com/codercor/pruf (MIT). PRs welcome on the provider and assertion modules.
+For repeat runs, a BLAKE3 key over the rendered request and provider settings indexes a redb cache. The HTTP tests use wiremock, so you can run the suite without provider keys. The core library has no terminal dependencies, and all HTTP providers use reqwest with rustls.
 
 ## r/LocalLLaMA
 
-**Title:** promptfoo-style evals against a local Ollama model with one small binary
+**Test an Ollama prompt against a CSV and inspect failures offline**
 
-**Body:**
+I ran three yes/no questions against `qwen3-vl:2b` with pruf, a Rust CLI that reads a subset of Promptfoo YAML. All three passed on my M4 Pro. One thing I learned testing this model was that a five-token output cap could give me an empty answer even on a yes/no prompt. The example leaves that cap unset.
 
-pruf reads a subset of promptfooconfig.yaml and runs the eval matrix in a 19.8 MiB release build on macOS arm64, with no services besides Ollama. The quickstart evaluates qwen3-vl:2b on three yes/no questions.
+With Rust installed and Ollama running, try it locally.
 
     git clone https://github.com/codercor/pruf
-    cd pruf/examples/quickstart
+    cd pruf
+    cargo install --locked --path crates/pruf-cli
+    cd examples/quickstart
     ollama pull qwen3-vl:2b
-    pruf eval -c promptfooconfig.yaml -o report.html
+    pruf eval -o report.html
 
-On an M4 Pro this passed 3/3 with an average of 5818 ms per job, 955 tokens total and $0.000000 in cost. The terminal prints a pass/fail table, `report.html` is a single self-contained file that opens offline, and the exit code is non-zero when any assertion fails, so the same config works as a gate.
+Open `report.html` in a browser and expand a row to see the rendered prompt, output and checks. The whole report works offline.
 
-To see a failure, edit `tests.csv` and set an `__expected` cell to the wrong word, then rerun. The per-case `equals` assertion fails on the exact-match column, the table marks that case FAIL, and the process exits non-zero.
+Try changing the expected answer for “Is fire cold?” in `tests.csv` to `yes`. Rerun the same command. If the model answered `no`, the assertion now fails and the CLI exits 1. Editing just the expected answer lets you recheck the cached response without generating it again. Use `--no-cache` for a fresh run.
 
-Each test case's request is cached on disk (blake3 + redb), so editing only one CSV row re-calls just that case. Use `--no-cache` for a full fresh run, and `OLLAMA_BASE_URL` to point at an Ollama instance on another machine. Peak RSS during a 100-case eval was 13.4 MiB, with each provider rate limited to 10 requests per second.
-
-Repo: https://github.com/codercor/pruf
+[Example files](https://github.com/codercor/pruf/tree/main/examples/quickstart)
 
 ## X thread
 
-Each post is under 280 characters.
+**1/4**
 
-**Post 1:**
+I released pruf, a Rust CLI for a subset of Promptfoo YAML. Run one command to test prompts against Ollama, OpenAI or Anthropic, gate CI and get an HTML report you can open offline. No Node.js required.
 
-https://github.com/codercor/pruf — pruf 0.1.0 runs promptfooconfig.yaml evals in a 19.8 MiB release build on macOS arm64. Parallel matrix, per-provider rate limiting, on-disk cache, JSON, JUnit and HTML reports, CI exit codes.
+https://github.com/codercor/pruf
 
-**Post 2:**
+**2/4**
 
-Startup measured with hyperfine: 4.6 ms for pruf vs 708.5 ms for promptfoo on the same machine. Peak RSS during a 100-case eval: 13.4 MiB vs 263.4 MiB.
+On an M4 Pro, fresh processes running --version averaged 4.6 ms for pruf and 708.5 ms for Promptfoo 0.128.0. Peak RSS during a 100-case loopback eval was 13.4 vs 263.4 MiB. The macOS arm64 release binary is 19.8 MiB.
 
-**Post 3:**
+**3/4**
 
-100-case eval against a loopback mock, -j 16, --no-cache, 5 runs: pruf 9.210 s, promptfoo 1.072 s. pruf bounds each provider to 10 requests per second with an initial burst, which binds throughput before the -j flag does.
+Promptfoo finished the mock eval faster. With 16 jobs and caching off, it averaged 1.072 s across five runs vs 9.210 s for pruf. After an initial burst, pruf limits each provider to 10 requests/s. The mock skips model inference.
 
-**Post 4:**
+**4/4**
 
-Assertions cover equals, contains, regex, is-json, json-schema, llm-rubric and a not- wrapper for the rest. Unknown YAML keys produce a warning instead of a silent drop, so config drift is visible on the first run.
+Try the three-question Ollama example. Change an expected answer in tests.csv and rerun against cached responses. You can inspect the failing assertion without spending another token.
+
+https://github.com/codercor/pruf/tree/main/examples/quickstart
 
 ## GitHub repository metadata
 
-**Description:**
+**Description**
 
 Rust engine for promptfooconfig.yaml evals. Parallel matrix, per-provider rate limiting, embedded cache, OpenAI, Anthropic and Ollama providers, CI exit codes.
 
-**Tagline:**
+**Tagline**
 
 Runs promptfooconfig.yaml evals in a single Rust binary.
 
-**Topics:**
+**Topics**
 
 llm evaluation rust cli testing ollama openai anthropic promptfoo
+
+## Publishing v0.1.0
+
+Run these commands from a clean `main` checkout as the maintainer. They assume the two repositories are new, `gh` is signed in as codercor and there is no existing origin. Skip creation for repositories that already exist.
+
+```sh
+gh repo create codercor/pruf --public --source=. --remote=origin
+gh repo create codercor/homebrew-tap --public --add-readme
+gh secret set HOMEBREW_TAP_TOKEN --repo codercor/pruf
+git push -u origin main
+```
+
+Enter a token with contents write access to the tap repository at the secret prompt. Enable private vulnerability reporting in the pruf repository settings. Wait for the CI workflow on this commit to pass before tagging.
+
+```sh
+git tag -a v0.1.0 -m "pruf v0.1.0"
+git push origin refs/tags/v0.1.0
+```
+
+The release workflow creates the GitHub release and pushes `Formula/pruf.rb` to the tap. The Python workflow builds five wheels and one source archive as workflow artifacts. Wait for both workflows to succeed and check the release before publishing the registry packages.
+
+### Verify the archives and publish npm packages
+
+Use an authenticated npm account with publishing rights. The packaging script needs Node.js, tar with xz support and unzip. Publish all five platform packages before the launcher.
+
+```sh
+assets=$(mktemp -d)
+gh release download v0.1.0 --dir "$assets"
+(cd "$assets" && shasum -a 256 --check SHA256SUMS)
+node npm/pruf/pack-platforms.mjs "$assets"
+for package in "$assets"/npm/pruf-eval-*; do
+  npm publish "$package" --access public || break
+done
+```
+
+Confirm that all five packages published successfully, then run `npm publish ./npm/pruf --access public`.
+
+### Publish Python packages
+
+Use the successful run for this tag. Inspect all six distributions before uploading them with PyPI credentials.
+
+```sh
+run=$(gh run list --workflow python.yml --commit "$(git rev-list -n 1 v0.1.0)" --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+wheels=$(mktemp -d)
+gh run download "$run" --dir "$wheels"
+uvx twine check --strict "$wheels"/*/*
+uvx twine upload "$wheels"/*/*
+```
+
+Verify `brew install codercor/tap/pruf`, `uvx --from pruf-eval pruf --version` and `npx --yes --package=pruf-eval -- pruf --version`. Exercise the [example Action](../examples/ci-github-actions/eval.yml) on a trusted project and check both artifacts before announcing.
