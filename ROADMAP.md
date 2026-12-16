@@ -47,17 +47,17 @@ Each ticket is atomic (touches **<= 3 files**), has an explicit **Definition of 
   - **DoD:** Define async `Provider` trait, `ProviderRequest`, `ProviderResponse` (output text, prompt/completion/total tokens, latency_ms, estimated cost_usd), and `ResilientProvider` wrapper using `governor` rate limiting + `backon` exponential retry on transient errors (429/5xx/timeout) only. `wiremock` tests verify retry on 429/503 and fail-fast on 401.
   - **Verification:** `cargo test -p pruf-core provider::middleware`
 
-- [ ] **M2-T3: OpenAI Chat Provider (`openai:chat:*` + Custom `apiBaseUrl` / `apiKeyEnvar`)**
+- [x] **M2-T3: OpenAI Chat Provider (`openai:chat:*` + Custom `apiBaseUrl` / `apiKeyEnvar`)**
   - **Files:** `crates/pruf-core/src/provider/openai.rs`, `crates/pruf-core/src/provider/mod.rs`
   - **DoD:** Implement OpenAI-compatible `/v1/chat/completions` provider using `reqwest` (`rustls`). Support custom `apiBaseUrl`, custom `apiKeyEnvar` (default `OPENAI_API_KEY`), temperature/max_tokens/response_format config, and token usage + cost estimation. Full `wiremock` tests for success, custom base URL, missing env var, and HTTP errors.
   - **Verification:** `cargo test -p pruf-core provider::openai`
 
-- [ ] **M2-T4: Anthropic Messages Provider (`anthropic:messages:*`)**
+- [x] **M2-T4: Anthropic Messages Provider (`anthropic:messages:*`)**
   - **Files:** `crates/pruf-core/src/provider/anthropic.rs`, `crates/pruf-core/src/provider/mod.rs`
   - **DoD:** Implement `/v1/messages` provider with `x-api-key` (`ANTHROPIC_API_KEY` or custom `apiKeyEnvar`), `anthropic-version` header, system prompt extraction, text block concatenation, and token/cost accounting. Full `wiremock` tests.
   - **Verification:** `cargo test -p pruf-core provider::anthropic`
 
-- [ ] **M2-T5: Ollama Provider (`ollama:*`) & Provider Registry Factory**
+- [x] **M2-T5: Ollama Provider (`ollama:*`) & Provider Registry Factory**
   - **Files:** `crates/pruf-core/src/provider/ollama.rs`, `crates/pruf-core/src/provider/mod.rs`
   - **DoD:** Implement `ollama:*` (`ollama:chat:<model>` and `ollama:<model>` via `/api/chat` with `stream: false`, configurable `OLLAMA_BASE_URL` / `apiBaseUrl`). Wire `ProviderRegistry::build()` dispatching OpenAI, Anthropic, and Ollama specs cleanly. Full `wiremock` tests.
   - **Verification:** `cargo test -p pruf-core provider::ollama`
