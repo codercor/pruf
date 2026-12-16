@@ -1,5 +1,8 @@
-use super::{Provider, ProviderFuture, ProviderRequest};
+use super::{Provider, ProviderFuture, ProviderRequest, ProviderResponse};
+use crate::PrufError;
 use crate::config::schema::ProviderConfig;
+use serde_json::{Value, json};
+use std::time::Instant;
 
 pub(super) struct Ollama {
     pub(super) client: reqwest::Client,
@@ -7,9 +10,62 @@ pub(super) struct Ollama {
     pub(super) config: ProviderConfig,
 }
 
+fn base_url(config: &ProviderConfig) -> String {
+    config
+        .api_base_url
+        .clone()
+        .or_else(|| std::env::var("OLLAMA_BASE_URL").ok())
+        .unwrap_or_else(|| "http://localhost:11434".to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
 impl Provider for Ollama {
     fn call<'a>(&'a self, request: &'a ProviderRequest) -> ProviderFuture<'a> {
-        todo!()
+        Box::pin(async move {
+            let mut options = serde_json::Map::new();
+            if let Some(temperature) = self.config.temperature {
+                options.insert("temperature".into(), json!(temperature));
+            }
+            if let Some(max_tokens) = self.config.max_tokens {
+                options.insert("num_predict".into(), json!(max_tokens));
+            }
+            let payload = json!({
+                "model": self.model,
+                "messages": request.messages(),
+                "stream": false,
+                "options": Value::Object(options),
+            });
+            let started = Instant::now();
+            let body = super::send_json(
+                self.client
+                    .post(format!("{}/api/chat", base_url(&self.config)))
+                    .json(&payload),
+            )
+            .await?;
+            let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            let output = body
+                .pointer("/message/content")
+                .and_then(Value::as_str)
+                .ok_or_else(|| PrufError::Provider {
+                    message: "ollama response missing message content".to_string(),
+                    status: None,
+                    transient: false,
+                })?;
+            let prompt_tokens = body
+                .get("prompt_eval_count")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let completion_tokens = body.get("eval_count").and_then(Value::as_u64).unwrap_or(0);
+            Ok(ProviderResponse {
+                output: output.to_string(),
+                total_tokens: prompt_tokens.saturating_add(completion_tokens),
+                prompt_tokens,
+                completion_tokens,
+                latency_ms,
+                cost_usd: Some(0.0),
+            })
+        })
     }
 }
 
