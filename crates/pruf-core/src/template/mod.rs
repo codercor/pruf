@@ -51,41 +51,49 @@ pub fn render(template: &str, vars: &Vars) -> Result<String, PrufError> {
     env.render_str(template, value).map_err(PrufError::from)
 }
 
-/// An object element of a chat array: must carry a string `content` field.
+/// An object element of a chat array: must carry string `role` and `content`
+/// fields.
 fn is_chat_message(value: &Value) -> bool {
     match value {
-        Value::Object(map) => matches!(map.get("content"), Some(Value::String(_))),
+        Value::Object(map) => {
+            matches!(map.get("role"), Some(Value::String(_)))
+                && matches!(map.get("content"), Some(Value::String(_)))
+        }
         _ => false,
     }
 }
 
 pub fn render_prompt(raw: &str, vars: &Vars) -> Result<String, PrufError> {
-    let parsed: Option<Value> = serde_json::from_str(raw).ok();
-    match parsed {
-        Some(Value::Array(elements))
-            if !elements.is_empty() && elements.iter().all(is_chat_message) =>
-        {
-            let rendered: Vec<Value> = elements
-                .into_iter()
-                .map(|mut message| {
-                    if let Value::Object(ref mut map) = message {
-                        if let Some(Value::String(content)) = map.get("content").cloned() {
-                            let rendered_content = render(&content, vars)?;
-                            map.insert("content".into(), Value::String(rendered_content));
-                        }
-                    }
-                    Ok(message)
-                })
-                .collect::<Result<Vec<Value>, PrufError>>()?;
-            serde_json::to_string(&rendered).map_err(|err| {
+    let mut parsed: Option<Value> = serde_json::from_str(raw).ok();
+    let is_chat = match parsed.as_ref() {
+        Some(Value::Array(elements)) => {
+            !elements.is_empty() && elements.iter().all(is_chat_message)
+        }
+        _ => false,
+    };
+    if is_chat {
+        if let Some(Value::Array(elements)) = parsed.as_mut() {
+            for message in elements.iter_mut() {
+                let Value::Object(map) = message else {
+                    continue;
+                };
+                let Some(Value::String(content)) = map.get("content") else {
+                    continue;
+                };
+                let rendered_content = render(content, vars)?;
+                map.insert("content".into(), Value::String(rendered_content));
+            }
+        }
+        if let Some(chat) = parsed {
+            return serde_json::to_string(&chat).map_err(|err| {
                 PrufError::Template(JinjaError::new(
                     ErrorKind::InvalidOperation,
                     err.to_string(),
                 ))
-            })
+            });
         }
-        _ => render(raw, vars),
     }
+    render(raw, vars)
 }
 
 #[cfg(test)]
