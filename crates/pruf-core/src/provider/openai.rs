@@ -58,8 +58,7 @@ fn estimate_cost(
     completion_tokens: Option<u64>,
 ) -> Option<f64> {
     let (input_per_million, output_per_million) = match model {
-        "gpt-4o" | "gpt-4o-2024-04-09" | "gpt-4o-2024-05-13" | "gpt-4o-2024-08-06"
-        | "gpt-4o-2024-11-20" => (2.50, 10.00),
+        "gpt-4o" | "gpt-4o-2024-08-06" | "gpt-4o-2024-11-20" => (2.50, 10.00),
         "gpt-4o-mini" | "gpt-4o-mini-2024-07-18" => (0.15, 0.60),
         _ => return None,
     };
