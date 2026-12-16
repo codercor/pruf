@@ -45,7 +45,9 @@ impl UnsupportedFieldWarning {
     pub fn new(path: impl Into<String>) -> Self {
         Self {
             path: path.into(),
-            help: "pruf ignores this unsupported field; remove it from promptfooconfig.yaml to silence this warning. This field is ignored by pruf v0.1.0.".to_string(),
+            help:
+                "This field is ignored. Remove it from your configuration to silence this warning."
+                    .to_string(),
         }
     }
 }
