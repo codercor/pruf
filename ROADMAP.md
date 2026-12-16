@@ -81,7 +81,7 @@ Each ticket is atomic (touches **<= 3 files**), has an explicit **Definition of 
   - **DoD:** Implement `llm-rubric` evaluation invoking a configured judge `Provider` (defaulting to OpenAI or assertion-level `provider` override), parsing structured `{ pass, score, reason }` JSON response, respecting `threshold`, and participating in `redb` caching. `wiremock` tests cover pass, fail, threshold boundary, and invalid judge output.
   - **Verification:** `cargo test -p pruf-core assertion::rubric`
 
-- [ ] **M3-T4: `Provider x Prompt x Test` Parallel Matrix Runner**
+- [x] **M3-T4: `Provider x Prompt x Test` Parallel Matrix Runner**
   - **Files:** `crates/pruf-core/src/runner/mod.rs`, `crates/pruf-core/src/lib.rs`
   - **DoD:** Execute Cartesian matrix concurrently via `tokio::sync::Semaphore` (`-j`), emit `EvalEvent`s over a bounded `mpsc` channel, integrate `CacheStore`, evaluate all assertions (deterministic + `llm-rubric`), preserve deterministic output ordering, and compute aggregate pass rate, latency, token, and cost totals. `wiremock` integration test verifies concurrency, cache hit (0 extra HTTP calls), and failure isolation.
   - **Verification:** `cargo test -p pruf-core runner`
@@ -90,12 +90,12 @@ Each ticket is atomic (touches **<= 3 files**), has an explicit **Definition of 
 
 ## Week 4 — Milestone 4: Reporters, Thin CLI, `pruf view` & Release Hardening
 
-- [ ] **M4-T1: JSON & JUnit XML Report Serializers**
+- [x] **M4-T1: JSON & JUnit XML Report Serializers**
   - **Files:** `crates/pruf-core/src/report/mod.rs`, `crates/pruf-core/src/report/json.rs`, `crates/pruf-core/src/report/junit.rs`
   - **DoD:** Define `EvalReport` and implement clean JSON output plus valid JUnit XML (`<testsuites>`, `<testsuite>`, `<testcase>`, `<failure>`, XML escaping). Unit tests validate JSON round-trip and XML structure/escaping.
   - **Verification:** `cargo test -p pruf-core report`
 
-- [ ] **M4-T2: Single-File Static HTML Report Generator**
+- [x] **M4-T2: Single-File Static HTML Report Generator**
   - **Files:** `crates/pruf-core/src/report/html.rs`, `crates/pruf-core/src/report/mod.rs`
   - **DoD:** Generate a completely self-contained, zero-CDN single-file `.html` report with embedded CSS/JS, summary KPI bar, provider×test matrix table, pass/fail filter, search box, and expandable prompt/output/assertion inspector (safely HTML/JSON-escaped against XSS). Unit tests verify escaping and structural markers.
   - **Verification:** `cargo test -p pruf-core report::html`
