@@ -14,8 +14,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-# Quoted once; all command strings inherit these exported paths verbatim.
-export PRUF_BIN="${ROOT_DIR}/target/release/pruf"
+PRUF_BIN="${ROOT_DIR}/target/release/pruf"
 RUNS=5
 
 log() { printf '[bench-hyperfine] %s\n' "$*"; }
@@ -69,6 +68,7 @@ export CI=1
 # ---------------------------------------------------------------------------
 MOCK_SERVER_PID=""
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/pruf-bench.XXXXXX")"
+export PROMPTFOO_CONFIG_DIR="${TMP_DIR}/promptfoo"
 cleanup() {
   if [[ -n "${MOCK_SERVER_PID}" ]] && kill -0 "${MOCK_SERVER_PID}" 2>/dev/null; then
     kill "${MOCK_SERVER_PID}" 2>/dev/null || true
@@ -88,7 +88,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0"))
-        self.rfile.read(length)
+        request = json.loads(self.rfile.read(length))
+        if request.get("model") == "bench-mock-model":
+            with open(sys.argv[2], "a") as log:
+                log.write(".")
         body = {
             "id": "chatcmpl-bench-mock",
             "object": "chat.completion",
@@ -128,7 +131,7 @@ with open(sys.argv[1], "w", encoding="utf-8") as f:
 server.serve_forever()
 PYEOF
 
-python3 "${MOCK_SERVER}" "${MOCK_PORT_FILE}" > /dev/null 2>&1 &
+python3 "${MOCK_SERVER}" "${MOCK_PORT_FILE}" "${TMP_DIR}/calls" > /dev/null 2>&1 &
 MOCK_SERVER_PID=$!
 
 MOCK_PORT=""
@@ -166,8 +169,6 @@ log "mock OpenAI-compatible server on ${MOCK_BASE_URL}"
 # 4. Shared 100-case benchmark config (env-var references only)
 # ---------------------------------------------------------------------------
 CONFIG_FILE="${TMP_DIR}/promptfooconfig.yaml"
-# Exported so the inner shell used by hyperfine expands it safely (spaces etc.).
-export CONFIG_FILE
 {
   printf 'description: pruf vs promptfoo local mock benchmark\n'
   printf 'prompts:\n  - "Answer: {{ q }}"\n'
@@ -191,19 +192,15 @@ cd "${TMP_DIR}"
 # ---------------------------------------------------------------------------
 BENCH_FAILURES=()
 
-log "[1/3] cold startup latency"
-hyperfine --warmup 3 \
-  --command-name 'pruf --version' \
-  --command-name 'promptfoo --version' \
-  '"${PRUF_BIN}" --version' \
-  'promptfoo --version'
+export PATH="${ROOT_DIR}/target/release:${PATH}"
+log "pruf size: $(wc -c < "${PRUF_BIN}") bytes"
+log "[1/3] fresh process startup (warm filesystem)"
+hyperfine --shell=none --warmup 3 'pruf --version' 'promptfoo --version'
 
 log "[2/3] 100-case mock eval throughput (--no-cache, -j 16)"
-hyperfine --warmup 1 --runs "${RUNS}" \
-  --command-name 'pruf eval' \
-  --command-name 'promptfoo eval' \
-  '"${PRUF_BIN}" eval -c "${CONFIG_FILE}" --no-cache -j 16' \
-  'promptfoo eval -c "${CONFIG_FILE}" --no-cache -j 16'
+hyperfine --shell=none --warmup 1 --runs "${RUNS}" \
+  'pruf eval -c promptfooconfig.yaml --no-cache -j 16' \
+  'promptfoo eval -c promptfooconfig.yaml --no-cache -j 16 --no-write'
 
 log "[3/3] peak RSS (single 100-case run under /usr/bin/time)"
 run_rss() {
@@ -221,7 +218,10 @@ run_rss() {
   fi
 }
 run_rss pruf "${PRUF_BIN}" eval -c "${CONFIG_FILE}" --no-cache -j 16
-run_rss promptfoo promptfoo eval -c "${CONFIG_FILE}" --no-cache -j 16
+run_rss promptfoo promptfoo eval -c "${CONFIG_FILE}" --no-cache -j 16 --no-write
+expected=$((2 * (RUNS + 2) * 100))
+[[ $(wc -c < calls) -eq ${expected} ]] || die "expected ${expected} mock requests"
+log "verified ${expected} mock requests across warmups, timed and RSS runs"
 
 # Print useful diagnostics before cleanup removes the temp files.
 if [[ "${#BENCH_FAILURES[@]}" -gt 0 ]]; then
