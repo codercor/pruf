@@ -1,5 +1,11 @@
-use super::{Provider, ProviderFuture, ProviderRequest};
+use super::{Provider, ProviderFuture, ProviderRequest, ProviderResponse, send_json};
+use crate::PrufError;
 use crate::config::schema::ProviderConfig;
+use serde_json::{Map, Value};
+use std::time::Instant;
+
+const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
+const DEFAULT_API_KEY_ENVAR: &str = "OPENAI_API_KEY";
 
 pub(super) struct OpenAi {
     pub(super) client: reqwest::Client,
@@ -7,9 +13,106 @@ pub(super) struct OpenAi {
     pub(super) config: ProviderConfig,
 }
 
+fn endpoint(base_url: Option<&str>) -> String {
+    let base = base_url.unwrap_or(DEFAULT_BASE_URL).trim_end_matches('/');
+    if base.ends_with("/chat/completions") {
+        base.to_string()
+    } else if base.ends_with("/v1") {
+        format!("{base}/chat/completions")
+    } else {
+        format!("{base}/v1/chat/completions")
+    }
+}
+
+fn api_key(envar: Option<&str>) -> Result<String, PrufError> {
+    let name = envar.unwrap_or(DEFAULT_API_KEY_ENVAR);
+    match std::env::var(name) {
+        Ok(value) if !value.is_empty() => Ok(value),
+        _ => Err(PrufError::Provider {
+            message: format!("missing or empty API key environment variable \"{name}\""),
+            status: None,
+            transient: false,
+        }),
+    }
+}
+
+fn payload(model: &str, request: &ProviderRequest, config: &ProviderConfig) -> Value {
+    let mut payload = Map::new();
+    payload.insert("model".into(), Value::String(model.to_string()));
+    payload.insert("messages".into(), Value::Array(request.messages()));
+    if let Some(temperature) = config.temperature {
+        payload.insert("temperature".into(), Value::from(temperature));
+    }
+    if let Some(max_tokens) = config.max_tokens {
+        payload.insert("max_tokens".into(), Value::from(max_tokens));
+    }
+    if let Some(response_format) = &config.response_format {
+        payload.insert("response_format".into(), response_format.clone());
+    }
+    Value::Object(payload)
+}
+
+fn estimate_cost(model: &str, prompt_tokens: u64, completion_tokens: u64) -> Option<f64> {
+    let (input_per_million, output_per_million) = if model.starts_with("gpt-4o-mini") {
+        (0.15, 0.60)
+    } else if model == "gpt-4o" || model.starts_with("gpt-4o-") {
+        (2.50, 10.00)
+    } else {
+        return None;
+    };
+    Some(
+        prompt_tokens as f64 / 1_000_000.0 * input_per_million
+            + completion_tokens as f64 / 1_000_000.0 * output_per_million,
+    )
+}
+
 impl Provider for OpenAi {
     fn call<'a>(&'a self, request: &'a ProviderRequest) -> ProviderFuture<'a> {
-        todo!()
+        Box::pin(async move {
+            let key = api_key(self.config.api_key_envar.as_deref())?;
+            let body = payload(&self.model, request, &self.config);
+            let started = Instant::now();
+            let response = send_json(
+                self.client
+                    .post(endpoint(self.config.api_base_url.as_deref()))
+                    .bearer_auth(key)
+                    .json(&body),
+            )
+            .await?;
+            let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+            let output = response
+                .pointer("/choices/0/message/content")
+                .and_then(Value::as_str)
+                .ok_or_else(|| PrufError::Provider {
+                    message: "provider response missing message content".to_string(),
+                    status: None,
+                    transient: false,
+                })?
+                .to_string();
+            let usage = response.get("usage").and_then(Value::as_object);
+            let token = |key: &str| {
+                usage
+                    .and_then(|usage| usage.get(key))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+            };
+            let prompt_tokens = token("prompt_tokens");
+            let completion_tokens = token("completion_tokens");
+            let total_tokens = usage
+                .and_then(|usage| usage.get("total_tokens"))
+                .and_then(Value::as_u64)
+                .unwrap_or_else(|| prompt_tokens.saturating_add(completion_tokens));
+            let cost_usd =
+                usage.and_then(|_| estimate_cost(&self.model, prompt_tokens, completion_tokens));
+            Ok(ProviderResponse {
+                output,
+                prompt_tokens,
+                completion_tokens,
+                total_tokens,
+                latency_ms,
+                cost_usd,
+            })
+        })
     }
 }
 
