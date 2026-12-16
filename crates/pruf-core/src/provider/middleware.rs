@@ -1,10 +1,27 @@
 use super::{Provider, ProviderFuture, ProviderRequest};
+use crate::PrufError;
+use backon::{ExponentialBuilder, Retryable};
+use governor::{DefaultDirectRateLimiter, Quota, RateLimiter};
 use std::num::NonZeroU32;
 use std::sync::Arc;
+use std::time::Duration;
+
+fn is_retryable(err: &PrufError) -> bool {
+    match err {
+        PrufError::Provider {
+            status, transient, ..
+        } => match status {
+            Some(429 | 500 | 502 | 503 | 504) => true,
+            Some(_) => false,
+            None => *transient,
+        },
+        _ => false,
+    }
+}
 
 pub struct ResilientProvider {
     inner: Arc<dyn Provider>,
-    limiter: governor::DefaultDirectRateLimiter,
+    limiter: DefaultDirectRateLimiter,
     max_retries: usize,
 }
 
@@ -14,13 +31,40 @@ impl ResilientProvider {
         requests_per_second: NonZeroU32,
         max_retries: usize,
     ) -> Self {
-        todo!()
+        Self {
+            inner,
+            limiter: RateLimiter::direct(Quota::per_second(requests_per_second)),
+            max_retries,
+        }
     }
 }
 
 impl Provider for ResilientProvider {
     fn call<'a>(&'a self, request: &'a ProviderRequest) -> ProviderFuture<'a> {
-        todo!()
+        Box::pin(async move {
+            let backoff = ExponentialBuilder::default()
+                .with_min_delay(Duration::from_millis(200))
+                .with_max_delay(Duration::from_secs(10))
+                .with_max_times(self.max_retries)
+                .with_jitter();
+            let limiter = &self.limiter;
+            let inner = self.inner.as_ref();
+            (|| async {
+                limiter.until_ready().await;
+                inner.call(request).await
+            })
+            .retry(backoff)
+            .sleep(tokio::time::sleep)
+            .when(is_retryable)
+            .notify(|err: &PrufError, dur: Duration| {
+                tracing::warn!(
+                    error = %err,
+                    delay_ms = dur.as_millis(),
+                    "retrying provider call"
+                );
+            })
+            .await
+        })
     }
 }
 
