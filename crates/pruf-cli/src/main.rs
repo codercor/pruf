@@ -55,7 +55,39 @@ struct EvalArgs {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    todo!()
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+    match Cli::parse().command {
+        Command::Eval(args) => match eval_cmd::run(args).await {
+            Ok(code) => ExitCode::from(code),
+            Err(error) => report_error(error),
+        },
+        Command::View { report } => match view_cmd::run(&report) {
+            Ok(path) => {
+                println!("{}", path.display());
+                ExitCode::SUCCESS
+            }
+            Err(error) => report_error(error),
+        },
+        Command::Cache { action, cache_path } => match cache_cmd::run(action, &cache_path).await {
+            Ok(message) => {
+                println!("{message}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => report_error(error),
+        },
+    }
+}
+
+fn report_error(error: pruf_core::PrufError) -> ExitCode {
+    let report = miette::Report::new(error);
+    eprintln!("{report:?}");
+    ExitCode::from(2)
 }
 
 #[cfg(test)]
