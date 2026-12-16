@@ -9,6 +9,8 @@ pub mod cache;
 pub mod config;
 pub mod error;
 pub mod provider;
+pub mod report;
+pub mod runner;
 pub mod template;
 pub use error::{PrufError, UnsupportedFieldWarning};
 
