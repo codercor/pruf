@@ -117,8 +117,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+class MockServer(ThreadingHTTPServer):
+    # Widen the listen backlog so the -j 16 burst never drops connections.
+    request_queue_size = 64
+
 # Server writes its ephemeral port to this file; loopback (127.0.0.1) only.
-server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+server = MockServer(("127.0.0.1", 0), Handler)
 with open(sys.argv[1], "w", encoding="utf-8") as f:
     f.write(str(server.server_address[1]) + "\n")
 server.serve_forever()
