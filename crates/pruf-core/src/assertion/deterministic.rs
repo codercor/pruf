@@ -81,6 +81,11 @@ mod tests {
             reason: String::new(),
         });
         assert_eq!(weighted_score(&results), 0.75);
+        let huge = results.map(|r| AssertionResult {
+            weight: f64::MAX,
+            ..r
+        });
+        assert_eq!(weighted_score(&huge), 0.5);
         assert_eq!(weighted_score(&[]), 1.0);
     }
 }
