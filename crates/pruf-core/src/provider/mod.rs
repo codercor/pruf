@@ -1,7 +1,12 @@
+mod anthropic;
 pub mod middleware;
+mod ollama;
+mod openai;
 
 use crate::PrufError;
+use crate::config::ResolvedProvider;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use std::{future::Future, pin::Pin};
 
 #[derive(Debug, Clone)]
@@ -46,6 +51,14 @@ pub type ProviderFuture<'a> =
 
 pub trait Provider: Send + Sync {
     fn call<'a>(&'a self, request: &'a ProviderRequest) -> ProviderFuture<'a>;
+}
+
+pub struct ProviderRegistry;
+
+impl ProviderRegistry {
+    pub fn build(spec: &ResolvedProvider) -> Result<Arc<dyn Provider>, PrufError> {
+        todo!()
+    }
 }
 
 pub async fn send_json(request: reqwest::RequestBuilder) -> Result<serde_json::Value, PrufError> {
@@ -105,6 +118,52 @@ mod tests {
                 prompt: text.into(),
             };
             assert_eq!(req.messages(), vec![json!({"role":"user","content":text})]);
+        }
+    }
+
+    #[tokio::test]
+    async fn registry_routes_hosted_providers_to_configured_servers() {
+        use crate::config::schema::ProviderConfig;
+        use wiremock::matchers::path;
+        let server = MockServer::start().await;
+        for (id, route, body, expected) in [
+            (
+                "openai:chat:custom",
+                "/v1/chat/completions",
+                json!({"choices":[{"message":{"content":"A"}}]}),
+                "A",
+            ),
+            (
+                "anthropic:messages:custom",
+                "/v1/messages",
+                json!({"content":[{"type":"text","text":"B"}]}),
+                "B",
+            ),
+        ] {
+            Mock::given(method("POST"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let spec = ResolvedProvider {
+                id: id.into(),
+                label: None,
+                config: ProviderConfig {
+                    api_key_envar: Some("CARGO_PKG_NAME".into()),
+                    api_base_url: Some(server.uri()),
+                    ..Default::default()
+                },
+            };
+            let provider = ProviderRegistry::build(&spec).unwrap();
+            let response = provider
+                .call(&ProviderRequest {
+                    prompt: "hi".into(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(response.output, expected);
+            assert_eq!(response.cost_usd, None);
         }
     }
 
