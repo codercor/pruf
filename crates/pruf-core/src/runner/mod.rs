@@ -35,7 +35,9 @@ struct JobWork {
 }
 
 fn join_error(error: tokio::task::JoinError) -> PrufError {
-    PrufError::Cache(format!("matrix job task failed: {error}"))
+    PrufError::Io(std::io::Error::other(format!(
+        "matrix job task failed: {error}"
+    )))
 }
 
 pub async fn run(
@@ -67,10 +69,17 @@ pub async fn run(
     let semaphore = Arc::new(Semaphore::new(concurrency));
     let prompt_count = prompts.len();
     let test_count = tests.len();
-    let per_provider = prompt_count * test_count;
-    let total = providers.len() * per_provider;
+    let per_provider = prompt_count.checked_mul(test_count).ok_or_else(|| {
+        PrufError::Config("matrix dimensions overflow: prompts x tests too large".into())
+    })?;
+    let total = providers.len().checked_mul(per_provider).ok_or_else(|| {
+        PrufError::Config("matrix dimensions overflow: providers x jobs too large".into())
+    })?;
     let mut jobs = JoinSet::new();
-    let mut results: Vec<EvalRow> = Vec::with_capacity(total);
+    let mut results: Vec<EvalRow> = Vec::new();
+    results.try_reserve(total).map_err(|_| {
+        PrufError::Config(format!("failed to reserve result storage for {total} jobs"))
+    })?;
     let mut next_index = 0usize;
     while next_index < total {
         let permit = match semaphore.clone().acquire_owned().await {
