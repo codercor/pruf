@@ -6,20 +6,6 @@ use std::sync::Arc;
 
 const CACHE_TABLE: TableDefinition<&str, &[u8]> = TableDefinition::new("eval_cache");
 
-fn canonicalize(value: &Value) -> Value {
-    match value {
-        Value::Object(map) => {
-            let mut sorted = serde_json::Map::new();
-            for (k, v) in map {
-                sorted.insert(k.clone(), canonicalize(v));
-            }
-            Value::Object(sorted)
-        }
-        Value::Array(items) => Value::Array(items.iter().map(canonicalize).collect()),
-        other => other.clone(),
-    }
-}
-
 fn cache_err(source: impl std::fmt::Display) -> PrufError {
     PrufError::Cache(source.to_string())
 }
@@ -34,15 +20,14 @@ impl CacheKey {
         prompt: &str,
         params: &Value,
     ) -> Result<Self, PrufError> {
-        let canonical = canonicalize(params);
-        let payload = serde_json::json!({
+        let mut payload = serde_json::json!({
             "provider": provider_id,
             "model": model,
             "prompt": prompt,
-            "params": canonical,
+            "params": params,
         });
-        let serialized =
-            serde_json::to_vec(&payload).map_err(|err| PrufError::Cache(err.to_string()))?;
+        payload.sort_all_objects();
+        let serialized = serde_json::to_vec(&payload).map_err(cache_err)?;
         let mut hasher = blake3::Hasher::new();
         hasher.update(&serialized);
         Ok(Self(hasher.finalize().to_hex().to_string()))
