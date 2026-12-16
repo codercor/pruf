@@ -1,0 +1,62 @@
+name: Bug report
+description: Report something that is broken or behaving incorrectly in pruf.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug in [pruf](https://github.com/codercor/pruf).
+        Fill out the sections below; include minimal reproduction where you can.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+      placeholder: |
+        pruf eval -j 8 wrote report.json but exited 0 even though 2 tests failed.
+        I expected a non-zero exit code.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Minimal `promptfooconfig.yaml` and command line.
+      placeholder: |
+        1. Save promptfooconfig.yaml with ...
+        2. Run: pruf eval -c promptfooconfig.yaml
+      value: |
+        1. Config: (paste minimal promptfooconfig.yaml)
+        2. Command: pruf eval -c promptfooconfig.yaml
+    validations:
+      required: true
+  - type: input
+    id: pruf-version
+    attributes:
+      label: pruf version
+      description: Output of `pruf --version`
+      placeholder: pruf 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15 (arm64)
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output
+      description: Terminal output, diagnostics, or report JSON. Logs are copied into the issue body automatically; redact API keys.
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I have redacted any API keys, tokens, or secrets from the content above.
+          required: true
+        - label: This is about pruf v0.1.0 scope (not a red-teaming / Web UI / remote-dataset feature request).
+          required: false

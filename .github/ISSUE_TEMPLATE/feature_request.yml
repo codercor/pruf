@@ -1,0 +1,49 @@
+name: Feature request
+description: Suggest a new feature or improvement for pruf.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the suggestion. pruf v0.1.0 is scope-locked (see AGENTS.md);
+        features outside that scope are tracked for v0.2+ but will not be
+        implemented during the freeze.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do that pruf cannot do today?
+      placeholder: I want to compare two provider outputs side by side in the terminal table, but ...
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: How pruf should behave instead, ideally with a sample `promptfooconfig.yaml` snippet.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Config parsing / YAML
+        - Prompt templating (minijinja)
+        - Providers (openai / anthropic / ollama)
+        - Assertions
+        - Cache (redb / blake3)
+        - Reports (terminal / JSON / JUnit XML / HTML)
+        - CLI / UX
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - label: This fits the v0.1.0 scope in AGENTS.md / ROADMAP.md (not red-teaming, live Web UI, embedded JS/Python, or remote dataset loaders).
+          required: false
+        - label: I checked open issues and this is not a duplicate.
+          required: true
