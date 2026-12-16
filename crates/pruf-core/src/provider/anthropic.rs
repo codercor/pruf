@@ -38,13 +38,12 @@ fn api_key(envar: &Option<String>) -> Result<String, PrufError> {
 
 const SONNET_PRICING: (f64, f64) = (3.0, 15.0);
 const HAIKU_PRICING: (f64, f64) = (1.0, 5.0);
-const PRICED_SONNET_MODELS: [&str; 6] = [
+const PRICED_SONNET_MODELS: [&str; 5] = [
     "claude-sonnet-4",
     "claude-sonnet-4-20250514",
     "claude-sonnet-4-5",
     "claude-sonnet-4-5-20250929",
     "claude-sonnet-4-6",
-    "claude-sonnet-4-6-20261015",
 ];
 const PRICED_HAIKU_MODELS: [&str; 2] = ["claude-haiku-4-5", "claude-haiku-4-5-20251001"];
 
