@@ -132,7 +132,8 @@ tests:
         Mock::given(method("POST"))
             .and(body_partial_json(json!({"model":"b"})))
             .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({"message":{"content":"ok"}})),
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"message":{"content":"ok"},"eval_count":u64::MAX})),
             )
             .expect(4)
             .mount(&server)
@@ -141,11 +142,48 @@ tests:
             .await
             .unwrap();
         assert_eq!((r.stats.errors, r.stats.failed, r.stats.passed), (4, 2, 2));
+        assert_eq!(r.stats.total_tokens, u64::MAX);
+        assert_eq!(r.results[0].prompt, "one Ada");
         assert!(
             r.results[..4]
                 .iter()
                 .all(|row| row.error.is_some() && !row.passed)
         );
         assert!(r.results[4..].iter().all(|row| row.error.is_none()));
+    }
+
+    #[tokio::test]
+    async fn runner_dispatches_negated_rubric_to_distinct_judge() {
+        let server = MockServer::start().await;
+        let verdict = json!({"pass":false,"score":0.25,"reason":"missing reference"});
+        for (model, content) in [
+            ("candidate", "sample".to_string()),
+            ("judge", verdict.to_string()),
+        ] {
+            Mock::given(method("POST"))
+                .and(path("/api/chat"))
+                .and(body_partial_json(json!({"model": model})))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({"message":{"content":content}})),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let yaml = r#"
+prompts: [hi]
+providers: [{id: 'ollama:candidate', config: {apiBaseUrl: URL}}]
+tests:
+  - assert:
+      - type: not-llm-rubric
+        value: includes reference
+        provider: {id: 'ollama:judge', config: {apiBaseUrl: URL}}
+"#
+        .replace("URL", &server.uri());
+        let cfg = resolve(PromptfooConfig::parse(&yaml).unwrap()).unwrap();
+        let report = run(cfg, 1, CacheStore::disabled(), None).await.unwrap();
+        assert_eq!(report.stats.passed, 1);
+        assert_eq!(report.results[0].score, 0.75);
     }
 }
