@@ -71,12 +71,16 @@ impl ProviderPool {
         request: &ProviderRequest,
         cache: &crate::cache::CacheStore,
     ) -> Result<(ProviderResponse, bool), PrufError> {
-        let params = config_params(&spec.config);
+        let params = config_params(&spec.id, &spec.config);
         let key = CacheKey::new(&spec.id, model_of(&spec.id), &request.prompt, &params)?;
         if let Some(payload) = cache.get(&key)? {
-            if let Ok(response) = serde_json::from_slice::<ProviderResponse>(&payload) {
-                return Ok((response, true));
-            }
+            let response = serde_json::from_slice::<ProviderResponse>(&payload).map_err(|err| {
+                PrufError::Cache(format!(
+                    "corrupt cached payload for provider `{}`: {err}",
+                    spec.id
+                ))
+            })?;
+            return Ok((response, true));
         }
         let provider = self.provider_for(spec, &params)?;
         let response = provider.call(request).await?;
@@ -119,9 +123,15 @@ fn model_of(id: &str) -> &str {
     ""
 }
 
-fn config_params(config: &crate::config::schema::ProviderConfig) -> serde_json::Value {
+fn config_params(id: &str, config: &crate::config::schema::ProviderConfig) -> serde_json::Value {
+    let mut api_base_url = config.api_base_url.clone();
+    if api_base_url.is_none() && id.starts_with("ollama:") {
+        api_base_url = std::env::var("OLLAMA_BASE_URL")
+            .ok()
+            .filter(|value| !value.trim().is_empty());
+    }
     let mut params = serde_json::json!({
-        "apiBaseUrl": config.api_base_url,
+        "apiBaseUrl": api_base_url,
         "apiKeyEnvar": config.api_key_envar,
         "temperature": config.temperature,
         "maxTokens": config.max_tokens,
