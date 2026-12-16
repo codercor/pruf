@@ -4,6 +4,7 @@ mod ollama;
 mod openai;
 
 use crate::PrufError;
+use crate::cache::CacheKey;
 use crate::config::ResolvedProvider;
 use middleware::ResilientProvider;
 use serde::{Deserialize, Serialize};
@@ -70,8 +71,74 @@ impl ProviderPool {
         request: &ProviderRequest,
         cache: &crate::cache::CacheStore,
     ) -> Result<(ProviderResponse, bool), PrufError> {
-        todo!()
+        let params = config_params(&spec.id, &spec.config);
+        let key = CacheKey::new(&spec.id, model_of(&spec.id), &request.prompt, &params)?;
+        if let Some(payload) = cache.get(&key)? {
+            let response = serde_json::from_slice::<ProviderResponse>(&payload).map_err(|err| {
+                PrufError::Cache(format!(
+                    "corrupt cached payload for provider `{}`: {err}",
+                    spec.id
+                ))
+            })?;
+            return Ok((response, true));
+        }
+        let provider = self.provider_for(spec, &params)?;
+        let response = provider.call(request).await?;
+        let payload =
+            serde_json::to_vec(&response).map_err(|err| PrufError::Cache(err.to_string()))?;
+        cache.put(&key, payload).await?;
+        Ok((response, false))
     }
+
+    fn provider_for(
+        &self,
+        spec: &ResolvedProvider,
+        params: &serde_json::Value,
+    ) -> Result<Arc<dyn Provider>, PrufError> {
+        let pool_key = format!("{}\0{}", spec.id, params);
+        let mut guard = self.providers.lock().map_err(|_| PrufError::Provider {
+            message: "provider pool lock poisoned".to_string(),
+            status: None,
+            transient: false,
+        })?;
+        if let Some(existing) = guard.get(&pool_key) {
+            return Ok(existing.clone());
+        }
+        let provider = ProviderRegistry::build(spec)?;
+        guard.insert(pool_key, provider.clone());
+        Ok(provider)
+    }
+}
+
+fn model_of(id: &str) -> &str {
+    if let Some(model) = id.strip_prefix("openai:chat:") {
+        return model;
+    }
+    if let Some(model) = id.strip_prefix("anthropic:messages:") {
+        return model;
+    }
+    if let Some(rest) = id.strip_prefix("ollama:") {
+        return rest.strip_prefix("chat:").unwrap_or(rest);
+    }
+    ""
+}
+
+fn config_params(id: &str, config: &crate::config::schema::ProviderConfig) -> serde_json::Value {
+    let mut api_base_url = config.api_base_url.clone();
+    if api_base_url.is_none() && id.starts_with("ollama:") {
+        api_base_url = std::env::var("OLLAMA_BASE_URL")
+            .ok()
+            .filter(|value| !value.trim().is_empty());
+    }
+    let mut params = serde_json::json!({
+        "apiBaseUrl": api_base_url,
+        "apiKeyEnvar": config.api_key_envar,
+        "temperature": config.temperature,
+        "maxTokens": config.max_tokens,
+        "responseFormat": config.response_format,
+    });
+    params.sort_all_objects();
+    params
 }
 
 impl ProviderRegistry {

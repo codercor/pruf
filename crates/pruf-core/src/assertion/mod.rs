@@ -23,7 +23,43 @@ pub async fn evaluate_assertion(
     pool: &ProviderPool,
     cache: &CacheStore,
 ) -> Result<AssertionResult, PrufError> {
-    todo!()
+    let weight = assertion.weight.unwrap_or(1.0);
+    if !weight.is_finite() || weight < 0.0 {
+        return Err(PrufError::Assertion(format!(
+            "assertion `{}` has invalid weight {weight}",
+            assertion.kind
+        )));
+    }
+    let negated = assertion.kind.strip_prefix("not-");
+    let mut result = match negated {
+        Some(base) => {
+            let mut inner = assertion.clone();
+            inner.kind = base.to_string();
+            dispatch(&inner, response, vars, pool, cache).await?
+        }
+        None => dispatch(assertion, response, vars, pool, cache).await?,
+    };
+    if negated.is_some() {
+        result.passed = !result.passed;
+        result.score = 1.0 - result.score;
+        result.reason = format!("negated `{}`: {}", assertion.kind, result.reason);
+    }
+    result.weight = weight;
+    Ok(result)
+}
+
+async fn dispatch(
+    assertion: &Assertion,
+    response: &ProviderResponse,
+    vars: &Vars,
+    pool: &ProviderPool,
+    cache: &CacheStore,
+) -> Result<AssertionResult, PrufError> {
+    match assertion.kind.as_str() {
+        "is-json" | "json-schema" => json::evaluate(assertion, &response.output),
+        "llm-rubric" => rubric::evaluate(assertion, &response.output, vars, pool, cache).await,
+        _ => deterministic::evaluate(assertion, response, vars),
+    }
 }
 
 #[cfg(test)]

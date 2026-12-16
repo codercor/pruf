@@ -1,7 +1,95 @@
 use super::{Assertion, AssertionResult, PrufError};
+use serde_json::Value;
 
 pub fn evaluate(assertion: &Assertion, output: &str) -> Result<AssertionResult, PrufError> {
-    todo!()
+    let weight = resolve_weight(assertion)?;
+    match assertion.kind.as_str() {
+        "is-json" => {
+            let (passed, reason) = match parse_output(output) {
+                Ok(_) => (true, "output is valid JSON".to_string()),
+                Err(err) => (false, format!("output is not valid JSON: {err}")),
+            };
+            Ok(AssertionResult {
+                passed,
+                score: if passed { 1.0 } else { 0.0 },
+                weight,
+                reason,
+            })
+        }
+        "json-schema" => {
+            if assertion.value.is_null() {
+                return Err(PrufError::Assertion(
+                    "json-schema requires a schema in `value`".into(),
+                ));
+            }
+            let validator = jsonschema::options()
+                .with_retriever(NoExternalRefs)
+                .build(&assertion.value)
+                .map_err(|err| PrufError::Assertion(format!("invalid JSON schema: {err}")))?;
+            let instance = match parse_output(output) {
+                Ok(value) => value,
+                Err(err) => {
+                    return Ok(AssertionResult {
+                        passed: false,
+                        score: 0.0,
+                        weight,
+                        reason: format!("output is not valid JSON: {err}"),
+                    });
+                }
+            };
+            let (passed, reason) = match validator.validate(&instance) {
+                Ok(()) => (true, "output matches the JSON schema".to_string()),
+                Err(err) => (false, format!("schema validation failed: {err}")),
+            };
+            Ok(AssertionResult {
+                passed,
+                score: if passed { 1.0 } else { 0.0 },
+                weight,
+                reason,
+            })
+        }
+        other => Err(PrufError::Assertion(format!(
+            "unsupported assertion type `{other}`"
+        ))),
+    }
+}
+
+fn resolve_weight(assertion: &Assertion) -> Result<f64, PrufError> {
+    let weight = assertion.weight.unwrap_or(1.0);
+    if !weight.is_finite() || weight < 0.0 {
+        return Err(PrufError::Assertion(format!(
+            "assertion `{}` has invalid weight {weight}",
+            assertion.kind
+        )));
+    }
+    Ok(weight)
+}
+
+struct NoExternalRefs;
+
+impl jsonschema::Retrieve for NoExternalRefs {
+    fn retrieve(
+        &self,
+        uri: &jsonschema::Uri<String>,
+    ) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
+        Err(format!("refusing to fetch external schema reference {uri}").into())
+    }
+}
+
+fn parse_output(output: &str) -> Result<Value, String> {
+    serde_json::from_str(strip_code_fence(output)).map_err(|err| err.to_string())
+}
+
+fn strip_code_fence(output: &str) -> &str {
+    let trimmed = output.trim();
+    if trimmed.starts_with("```") && trimmed.ends_with("```") && trimmed.len() >= 6 {
+        let inner = &trimmed[3..trimmed.len() - 3];
+        if let Some(newline) = inner.find('\n') {
+            return inner[newline + 1..].trim();
+        }
+        return "";
+    }
+    trimmed
 }
 
 #[cfg(test)]
