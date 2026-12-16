@@ -1,0 +1,175 @@
+name: "pruf"
+description: >-
+  Run pruf (zero-Node.js Rust LLM evaluation engine) against a
+  promptfooconfig.yaml and produce JUnit XML plus HTML reports.
+author: "codercor"
+
+branding:
+  icon: "check-circle"
+  color: "green"
+
+inputs:
+  config:
+    description: "Path to the promptfoo config file, relative to the repository root."
+    required: false
+    default: "promptfooconfig.yaml"
+  concurrency:
+    description: "Number of parallel provider x prompt x test jobs (-j)."
+    required: false
+    default: "4"
+  version:
+    description: "pruf release tag to download."
+    required: false
+    default: "v0.1.0"
+  cache-path:
+    description: "Path for the pruf response cache database."
+    required: false
+    default: ".pruf-cache.redb"
+
+outputs:
+  exit-code:
+    description: "Exit code of the pruf eval run (0 = all assertions passed)."
+    value: ${{ steps.eval.outputs.exit-code }}
+  junit-report:
+    description: "Path to the generated JUnit XML report."
+    value: ${{ steps.eval.outputs.junit-report }}
+  html-report:
+    description: "Path to the generated HTML report."
+    value: ${{ steps.eval.outputs.html-report }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Resolve pruf download target"
+      id: resolve
+      shell: bash
+      env:
+        PRUF_VERSION: ${{ inputs.version }}
+        PRUF_CONFIG: ${{ inputs.config }}
+        PRUF_CONCURRENCY: ${{ inputs.concurrency }}
+        PRUF_OS: ${{ runner.os }}
+        PRUF_ARCH: ${{ runner.arch }}
+      run: |
+        set -euo pipefail
+
+        if [[ ! "$PRUF_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          echo "::error::Invalid version input '$PRUF_VERSION': expected a release tag like v0.1.0" >&2
+          exit 1
+        fi
+        if [[ ! "$PRUF_CONCURRENCY" =~ ^[1-9][0-9]*$ ]]; then
+          echo "::error::Invalid concurrency input '$PRUF_CONCURRENCY': expected a positive integer" >&2
+          exit 1
+        fi
+        if [[ -z "$PRUF_CONFIG" ]]; then
+          echo "::error::Config input must not be empty" >&2
+          exit 1
+        fi
+
+        case "$PRUF_OS" in
+          Linux) vendor="unknown-linux-musl" ;;
+          macOS) vendor="apple-darwin" ;;
+          *)
+            echo "::error::Unsupported runner OS '$PRUF_OS': pruf supports Linux and macOS runners" >&2
+            exit 1
+            ;;
+        esac
+
+        case "$PRUF_ARCH" in
+          X86) arch="x86_64" ;;
+          ARM64) arch="aarch64" ;;
+          *)
+            echo "::error::Unsupported runner architecture '$PRUF_ARCH': pruf supports x86_64 and aarch64" >&2
+            exit 1
+            ;;
+        esac
+
+        target="${arch}-${vendor}"
+        echo "target=${target}" >> "$GITHUB_OUTPUT"
+        echo "Resolved pruf target: ${target} (${PRUF_VERSION})"
+    - name: "Download and verify pruf"
+      id: download
+      shell: bash
+      env:
+        PRUF_VERSION: ${{ inputs.version }}
+        PRUF_TARGET: ${{ steps.resolve.outputs.target }}
+      run: |
+        set -euo pipefail
+
+        release_url="https://github.com/codercor/pruf/releases/download/${PRUF_VERSION}"
+        asset="pruf-cli-${PRUF_TARGET}.tar.xz"
+        download_dir="${RUNNER_TEMP}/pruf-download"
+        bin_dir="${RUNNER_TEMP}/pruf-bin"
+        mkdir -p "$download_dir" "$bin_dir"
+
+        echo "Downloading ${asset} from ${PRUF_VERSION}"
+        curl --fail --silent --show-error --location --retry 3 \
+          --output "${download_dir}/${asset}" \
+          "${release_url}/${asset}"
+        curl --fail --silent --show-error --location --retry 3 \
+          --output "${download_dir}/SHA256SUMS" \
+          "${release_url}/SHA256SUMS"
+
+        expected="$(grep " ${asset}\$" "${download_dir}/SHA256SUMS" | awk '{print $1}')"
+        if [[ -z "$expected" ]]; then
+          echo "::error::No checksum entry for ${asset} in SHA256SUMS" >&2
+          exit 1
+        fi
+        if command -v sha256sum >/dev/null 2>&1; then
+          actual="$(sha256sum "${download_dir}/${asset}" | awk '{print $1}')"
+        else
+          actual="$(shasum --algorithm 256 "${download_dir}/${asset}" | awk '{print $1}')"
+        fi
+        if [[ "$actual" != "$expected" ]]; then
+          echo "::error::Checksum mismatch for ${asset}: expected ${expected}, got ${actual}" >&2
+          exit 1
+        fi
+        echo "Checksum verified for ${asset}"
+
+        extract_dir="${download_dir}/extracted"
+        mkdir -p "$extract_dir"
+        tar --extract --xz --file "${download_dir}/${asset}" --directory "$extract_dir"
+        pruf_bin="$(find "$extract_dir" -type f -name pruf -print -quit)"
+        if [[ -z "$pruf_bin" ]]; then
+          echo "::error::pruf binary not found inside ${asset}" >&2
+          exit 1
+        fi
+        install -m 0755 "$pruf_bin" "${bin_dir}/pruf"
+        echo "$bin_dir" >> "$GITHUB_PATH"
+    - name: "Run pruf eval"
+      id: eval
+      shell: bash
+      continue-on-error: true
+      env:
+        PRUF_CONFIG: ${{ inputs.config }}
+        PRUF_CONCURRENCY: ${{ inputs.concurrency }}
+        PRUF_CACHE_PATH: ${{ inputs.cache-path }}
+      run: |
+        set -euo pipefail
+
+        if [[ ! -f "$PRUF_CONFIG" ]]; then
+          echo "::error::Config file not found: ${PRUF_CONFIG}" >&2
+          echo "exit-code=2" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        junit_report="${GITHUB_WORKSPACE}/pruf-report.xml"
+        html_report="${GITHUB_WORKSPACE}/pruf-report.html"
+
+        set +e
+        pruf eval \
+          --config "$PRUF_CONFIG" \
+          --concurrency "$PRUF_CONCURRENCY" \
+          --cache-path "$PRUF_CACHE_PATH" \
+          --output "$junit_report" \
+          --output "$html_report"
+        pruf_exit=$?
+        set -e
+
+        echo "exit-code=${pruf_exit}" >> "$GITHUB_OUTPUT"
+        echo "junit-report=${junit_report}" >> "$GITHUB_OUTPUT"
+        echo "html-report=${html_report}" >> "$GITHUB_OUTPUT"
+        echo "pruf eval finished with exit code ${pruf_exit}"
+
+        if [[ "$pruf_exit" -ne 0 ]]; then
+          echo "::warning::pruf eval reported failures (exit code ${pruf_exit}). Reports were still written; the workflow must propagate this exit code." >&2
+        fi
