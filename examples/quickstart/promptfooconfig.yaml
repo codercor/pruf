@@ -1,13 +1,12 @@
-description: pruf quickstart — local Ollama llama3.2, no API key required
+description: pruf quickstart — local Ollama qwen3-vl:2b, no API key required
 
 prompts:
   - file://prompts/assistant.txt
 
 providers:
-  - id: ollama:chat:llama3.2
+  - id: ollama:chat:qwen3-vl:2b
     config:
       temperature: 0
-      maxTokens: 5
 
 defaultTest:
   assert:
