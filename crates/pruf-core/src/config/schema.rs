@@ -208,6 +208,20 @@ unexpected: true
     }
 
     #[test]
+    fn chat_warnings_use_yaml_indices_and_reject_invalid_messages() {
+        let parse = |chat: &str| {
+            PromptfooConfig::parse(&format!("providers: [ollama:x]\nprompts: [{chat}]"))
+        };
+        let cfg = parse("[{role: user, content: hi, typo: true}]").unwrap();
+        let warnings = cfg.warnings();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].path, "prompts[0][0].typo");
+        for chat in ["[]", "[{role: user, content: 42}]", "[{content: hi}]"] {
+            assert!(parse(chat).is_err(), "{chat}");
+        }
+    }
+
+    #[test]
     fn files_and_invalid_input() {
         let cfg =
             PromptfooConfig::parse("providers: [ollama:x]\nprompts: [ok]\ntests: file://a.csv")
