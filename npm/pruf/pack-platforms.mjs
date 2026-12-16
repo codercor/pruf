@@ -1,15 +1,10 @@
 #!/usr/bin/env node
-'use strict';
-
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-const SCRIPT_DIR = path.dirname(new URL(import.meta.url).pathname);
-const VERSION = JSON.parse(
-  fs.readFileSync(path.join(SCRIPT_DIR, 'package.json'), 'utf8')
-).version;
+const { version } = JSON.parse(fs.readFileSync(new URL('package.json', import.meta.url)));
 const TARGETS = [
   ['aarch64-apple-darwin', 'pruf-eval-darwin-arm64', 'darwin', 'arm64'],
   ['x86_64-apple-darwin', 'pruf-eval-darwin-x64', 'darwin', 'x64'],
@@ -23,21 +18,11 @@ if (dir === undefined) {
   process.stderr.write('usage: node pack-platforms.mjs <release-dir>\n');
   process.exit(2);
 }
-const sumsPath = path.join(dir, 'SHA256SUMS');
-if (!fs.existsSync(sumsPath)) {
-  process.stderr.write(`pack-platforms: ${sumsPath} not found\n`);
-  process.exit(1);
+const sums = new Map();
+for (const line of fs.readFileSync(path.join(dir, 'SHA256SUMS'), 'utf8').split('\n')) {
+  const [digest, file] = line.trim().split(/\s+\*?/);
+  if (file) sums.set(file, digest);
 }
-const sums = new Map(
-  fs
-    .readFileSync(sumsPath, 'utf8')
-    .trim()
-    .split('\n')
-    .map((line) => {
-      const parts = line.trim().split(/\s+/);
-      return [parts[2] ?? parts[1], parts[0].toLowerCase()];
-    })
-);
 
 for (const [rustTarget, pkg, os, cpu] of TARGETS) {
   const exe = os === 'win32';
@@ -54,38 +39,23 @@ for (const [rustTarget, pkg, os, cpu] of TARGETS) {
     process.exit(1);
   }
   const binName = exe ? 'pruf.exe' : 'pruf';
-  const entry = `pruf-cli-${rustTarget}/${binName}`;
-  const r = exe
-    ? spawnSync('unzip', ['-p', archive, entry])
-    : spawnSync('tar', ['-xOf', archive, entry]);
-  if (r.status !== 0 || r.stdout.length === 0) {
-    process.stderr.write(
-      `pack-platforms: failed to extract ${entry} from ${archive}\n`
-    );
-    process.exit(1);
+  const pkgDir = path.join(dir, 'npm', pkg);
+  fs.mkdirSync(path.join(pkgDir, 'bin'), { recursive: true });
+  const binary = path.join(pkgDir, 'bin', binName);
+  const fd = fs.openSync(binary, 'w', 0o755);
+  try {
+    const options = { stdio: ['ignore', fd, 'inherit'] };
+    const result = exe
+      ? spawnSync('unzip', ['-p', archive, binName], options)
+      : spawnSync('tar', ['-xOf', archive, `pruf-cli-${rustTarget}/${binName}`], options);
+    if (result.status !== 0 || !fs.fstatSync(fd).size) {
+      throw new Error(`Failed to extract ${binName} from ${archive}`);
+    }
+  } finally {
+    fs.closeSync(fd);
   }
-  const binDir = path.join(dir, 'npm', pkg, 'bin');
-  fs.mkdirSync(binDir, { recursive: true });
-  fs.writeFileSync(path.join(binDir, binName), r.stdout);
-  fs.chmodSync(path.join(binDir, binName), 0o755);
-  fs.copyFileSync(
-    path.join(SCRIPT_DIR, '..', '..', 'LICENSE'),
-    path.join(dir, 'npm', pkg, 'LICENSE')
-  );
-  fs.writeFileSync(
-    path.join(dir, 'npm', pkg, 'package.json'),
-    `${JSON.stringify(
-      {
-        name: pkg,
-        version: VERSION,
-        os: [os],
-        cpu: [cpu],
-        license: 'MIT',
-        files: ['bin/', 'LICENSE'],
-      },
-      null,
-      2
-    )}\n`
-  );
+  fs.copyFileSync(new URL('../../LICENSE', import.meta.url), path.join(pkgDir, 'LICENSE'));
+  const manifest = { name: pkg, version, os: [os], cpu: [cpu], license: 'MIT', files: ['bin/'] };
+  fs.writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
   console.log(`ok ${pkg}`);
 }

@@ -4,16 +4,8 @@
 const { spawn } = require('child_process');
 
 const { platform, arch } = process;
-const combos = {
-  'darwin+arm64': 'pruf-eval-darwin-arm64',
-  'darwin+x64': 'pruf-eval-darwin-x64',
-  'linux+arm64': 'pruf-eval-linux-arm64',
-  'linux+x64': 'pruf-eval-linux-x64',
-  'win32+x64': 'pruf-eval-win32-x64',
-};
-const pkg = combos[`${platform}+${arch}`];
-const optional = require('../package.json').optionalDependencies || {};
-if (pkg === undefined || !(pkg in optional)) {
+const pkg = `pruf-eval-${platform}-${arch}`;
+if (!(pkg in require('../package.json').optionalDependencies)) {
   process.stderr.write(
     `pruf: unsupported platform ${platform}-${arch} (supported: darwin arm64/x64, linux arm64/x64, win32 x64)\n`
   );
@@ -31,6 +23,6 @@ try {
   process.exit(1);
 }
 
-spawn(bin, process.argv.slice(2), { stdio: 'inherit' }).on('close', (code) => {
-  process.exit(code === null ? 1 : code);
-});
+const child = spawn(bin, process.argv.slice(2), { stdio: 'inherit' });
+child.on('error', (error) => console.error(`pruf: ${error.message}`));
+child.on('close', (code) => { process.exitCode = code ?? 1; });
