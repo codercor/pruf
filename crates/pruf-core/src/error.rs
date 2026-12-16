@@ -43,7 +43,12 @@ pub struct UnsupportedFieldWarning {
 
 impl UnsupportedFieldWarning {
     pub fn new(path: impl Into<String>) -> Self {
-        todo!()
+        Self {
+            path: path.into(),
+            help:
+                "This field is ignored. Remove it from your configuration to silence this warning."
+                    .to_string(),
+        }
     }
 }
 
