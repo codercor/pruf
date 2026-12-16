@@ -31,14 +31,13 @@ pub async fn evaluate_assertion(
         )));
     }
     let negated = assertion.kind.strip_prefix("not-");
-    let mut inner = assertion.clone();
-    if let Some(base) = negated {
-        inner.kind = base.to_string();
-    }
-    let mut result = match inner.kind.as_str() {
-        "is-json" | "json-schema" => json::evaluate(&inner, &response.output)?,
-        "llm-rubric" => rubric::evaluate(&inner, &response.output, vars, pool, cache).await?,
-        _ => deterministic::evaluate(&inner, response, vars)?,
+    let mut result = match negated {
+        Some(base) => {
+            let mut inner = assertion.clone();
+            inner.kind = base.to_string();
+            dispatch(&inner, response, vars, pool, cache).await?
+        }
+        None => dispatch(assertion, response, vars, pool, cache).await?,
     };
     if negated.is_some() {
         result.passed = !result.passed;
@@ -47,6 +46,20 @@ pub async fn evaluate_assertion(
     }
     result.weight = weight;
     Ok(result)
+}
+
+async fn dispatch(
+    assertion: &Assertion,
+    response: &ProviderResponse,
+    vars: &Vars,
+    pool: &ProviderPool,
+    cache: &CacheStore,
+) -> Result<AssertionResult, PrufError> {
+    match assertion.kind.as_str() {
+        "is-json" | "json-schema" => json::evaluate(assertion, &response.output),
+        "llm-rubric" => rubric::evaluate(assertion, &response.output, vars, pool, cache).await,
+        _ => deterministic::evaluate(assertion, response, vars),
+    }
 }
 
 #[cfg(test)]

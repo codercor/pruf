@@ -5,9 +5,8 @@ pub fn evaluate(assertion: &Assertion, output: &str) -> Result<AssertionResult, 
     let weight = resolve_weight(assertion)?;
     match assertion.kind.as_str() {
         "is-json" => {
-            let parsed = parse_output(output);
-            let (passed, reason) = match &parsed {
-                Ok(value) => (true, format!("output is valid JSON ({value})")),
+            let (passed, reason) = match parse_output(output) {
+                Ok(_) => (true, "output is valid JSON".to_string()),
                 Err(err) => (false, format!("output is not valid JSON: {err}")),
             };
             Ok(AssertionResult {
@@ -23,7 +22,9 @@ pub fn evaluate(assertion: &Assertion, output: &str) -> Result<AssertionResult, 
                     "json-schema requires a schema in `value`".into(),
                 ));
             }
-            let validator = jsonschema::validator_for(&assertion.value)
+            let validator = jsonschema::options()
+                .with_retriever(NoExternalRefs)
+                .build(&assertion.value)
                 .map_err(|err| PrufError::Assertion(format!("invalid JSON schema: {err}")))?;
             let instance = match parse_output(output) {
                 Ok(value) => value,
@@ -62,6 +63,17 @@ fn resolve_weight(assertion: &Assertion) -> Result<f64, PrufError> {
         )));
     }
     Ok(weight)
+}
+
+struct NoExternalRefs;
+
+impl jsonschema::Retrieve for NoExternalRefs {
+    fn retrieve(
+        &self,
+        uri: &jsonschema::Uri<String>,
+    ) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
+        Err(format!("refusing to fetch external schema reference {uri}").into())
+    }
 }
 
 fn parse_output(output: &str) -> Result<Value, String> {
