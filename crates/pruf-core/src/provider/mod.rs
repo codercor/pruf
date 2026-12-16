@@ -11,7 +11,23 @@ pub struct ProviderRequest {
 
 impl ProviderRequest {
     pub fn messages(&self) -> Vec<serde_json::Value> {
-        todo!()
+        let parsed: Option<serde_json::Value> = serde_json::from_str(&self.prompt).ok();
+        if let Some(serde_json::Value::Array(items)) = parsed {
+            if !items.is_empty()
+                && items.iter().all(|item| {
+                    item.get("role")
+                        .and_then(serde_json::Value::as_str)
+                        .is_some()
+                        && item
+                            .get("content")
+                            .and_then(serde_json::Value::as_str)
+                            .is_some()
+                })
+            {
+                return items;
+            }
+        }
+        vec![serde_json::json!({"role": "user", "content": self.prompt})]
     }
 }
 
@@ -33,7 +49,41 @@ pub trait Provider: Send + Sync {
 }
 
 pub async fn send_json(request: reqwest::RequestBuilder) -> Result<serde_json::Value, PrufError> {
-    todo!()
+    let response = match request.send().await {
+        Ok(response) => response,
+        Err(err) => {
+            let transient = err.is_timeout() || err.is_connect();
+            let message = if err.is_timeout() {
+                "provider request timed out".to_string()
+            } else if err.is_connect() {
+                "provider connection failed".to_string()
+            } else {
+                "provider request failed".to_string()
+            };
+            return Err(PrufError::Provider {
+                message,
+                status: None,
+                transient,
+            });
+        }
+    };
+    let status = response.status();
+    if !status.is_success() {
+        return Err(PrufError::Provider {
+            message: format!("provider returned HTTP {}", status.as_u16()),
+            status: Some(status.as_u16()),
+            transient: false,
+        });
+    }
+    let body = response
+        .json::<serde_json::Value>()
+        .await
+        .map_err(|_| PrufError::Provider {
+            message: "provider returned an invalid JSON body".to_string(),
+            status: None,
+            transient: false,
+        })?;
+    Ok(body)
 }
 
 #[cfg(test)]
