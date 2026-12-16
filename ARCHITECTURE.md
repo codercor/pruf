@@ -58,14 +58,10 @@ promptfooconfig.yaml
 ```text
 pruf/
 ├── Cargo.toml                  # Workspace root + pinned dependency versions
-├── AGENTS.md                   # Constitution, hard stops, Codex+GLM orchestration protocol
 ├── ARCHITECTURE.md             # This document
-├── ROADMAP.md                  # 4-week atomic tickets + v0.1.0 release checklist
-├── CRATES_CHEATSHEET.md        # Verified API snippets for exact pinned crate versions
-├── orca.yaml                   # Orca worktree setup config
+├── ROADMAP.md                  # v0.1.0 milestones + release checklist
 ├── scripts/
-│   ├── orca-worktree-setup.sh  # Worktree bootstrap script
-│   └── bench-hyperfine.sh      # Hyperfine + peak RSS benchmark harness (M4-T4)
+│   └── bench-hyperfine.sh      # Hyperfine + peak RSS benchmark harness
 └── crates/
     ├── pruf-core/              # Pure library crate (ZERO CLI/UI dependencies)
     │   └── src/

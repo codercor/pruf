@@ -1,8 +1,6 @@
-# ROADMAP.md — `pruf` v0.1.0 Execution Plan (4 Weeks)
+# ROADMAP.md — `pruf` v0.1.0 Milestones
 
-Each ticket is atomic (touches **<= 3 files**), has an explicit **Definition of Done (DoD)**, and passes a targeted verification command before merge.
-
-> **Orchestration Rule:** Codex (`gpt-6.3-astra`) authors the types/traits/`todo!()` signatures + failing tests first; GLM (`opencode`) fills the `todo!()` bodies and turns tests green.
+Each milestone item has a clear Definition of Done (DoD) and targeted verification command.
 
 ---
 
@@ -112,9 +110,7 @@ Each ticket is atomic (touches **<= 3 files**), has an explicit **Definition of 
 
 ---
 
-## v0.1.0 Distribution & Release Checklist (Post-Freeze)
-
-These checks cover packaging and local validation. Public releases, the tap push, live GitHub Actions runs and registry uploads require the [publication steps](docs/LAUNCH_KIT.md#publishing-v010).
+## v0.1.0 Distribution & Release Checklist
 
 - [x] **Binary releases** — `dist-workspace.toml` and the Cargo dist profile target macOS arm64/x64, Linux musl arm64/x64 and Windows x64. The release workflow publishes checksums, shell and PowerShell installers, and a Homebrew formula.
 - [x] **Python / uvx** — maturin packages the native executable as `pruf-eval`. Run `uvx --from pruf-eval pruf eval` after publication.
