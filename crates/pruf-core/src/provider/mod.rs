@@ -58,6 +58,22 @@ pub trait Provider: Send + Sync {
 
 pub struct ProviderRegistry;
 
+#[derive(Default)]
+pub struct ProviderPool {
+    providers: std::sync::Mutex<std::collections::HashMap<String, Arc<dyn Provider>>>,
+}
+
+impl ProviderPool {
+    pub async fn call(
+        &self,
+        spec: &ResolvedProvider,
+        request: &ProviderRequest,
+        cache: &crate::cache::CacheStore,
+    ) -> Result<(ProviderResponse, bool), PrufError> {
+        todo!()
+    }
+}
+
 impl ProviderRegistry {
     pub fn build(spec: &ResolvedProvider) -> Result<Arc<dyn Provider>, PrufError> {
         let client = reqwest::Client::builder()
