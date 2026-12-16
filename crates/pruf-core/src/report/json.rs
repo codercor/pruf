@@ -2,11 +2,13 @@ use super::EvalReport;
 use crate::PrufError;
 
 pub fn render(report: &EvalReport) -> Result<String, PrufError> {
-    todo!()
+    serde_json::to_string_pretty(report)
+        .map_err(|e| PrufError::Report(format!("JSON serialization failed: {e}")))
 }
 
 pub fn parse(text: &str) -> Result<EvalReport, PrufError> {
-    todo!()
+    serde_json::from_str(text)
+        .map_err(|e| PrufError::Report(format!("JSON deserialization failed: {e}")))
 }
 
 #[cfg(test)]
