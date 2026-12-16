@@ -18,9 +18,11 @@ mod tests {
         )
         .unwrap();
         let html = run(&path).unwrap();
+        assert_eq!(run(&path).unwrap(), html);
         assert_eq!(html, path.with_extension("html"));
         assert!(std::fs::read_to_string(&html).unwrap().contains("<table"));
         std::fs::write(&html, "original").unwrap();
+        assert!(matches!(run(&path), Err(PrufError::Report(_))));
         assert_eq!(run(&html).unwrap(), html);
         assert_eq!(std::fs::read_to_string(&html).unwrap(), "original");
         std::fs::remove_file(&html).unwrap();
