@@ -1,0 +1,155 @@
+name: "pruf"
+description: >-
+  Run pruf (zero-Node.js Rust LLM evaluation engine) against a
+  promptfooconfig.yaml, upload JUnit XML and HTML report artifacts, and
+  fail the job when the evaluation fails.
+author: "codercor"
+
+branding:
+  icon: "check-circle"
+  color: "green"
+
+inputs:
+  config:
+    description: "Path to the promptfoo config file, relative to the repository root."
+    required: false
+    default: "promptfooconfig.yaml"
+  concurrency:
+    description: "Number of parallel provider x prompt x test jobs (-j)."
+    required: false
+    default: "4"
+  version:
+    description: "pruf release tag to download."
+    required: false
+    default: "v0.1.0"
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Resolve pruf download target"
+      id: resolve
+      shell: bash
+      env:
+        PRUF_VERSION: ${{ inputs.version }}
+        PRUF_CONFIG: ${{ inputs.config }}
+        PRUF_CONCURRENCY: ${{ inputs.concurrency }}
+        PRUF_OS: ${{ runner.os }}
+        PRUF_ARCH: ${{ runner.arch }}
+      run: |
+        set -euo pipefail
+
+        if [[ ! "$PRUF_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          echo "::error::Invalid version input '$PRUF_VERSION': expected a release tag like v0.1.0" >&2
+          exit 1
+        fi
+        if [[ ! "$PRUF_CONCURRENCY" =~ ^[1-9][0-9]*$ ]]; then
+          echo "::error::Invalid concurrency input '$PRUF_CONCURRENCY': expected a positive integer" >&2
+          exit 1
+        fi
+        if [[ -z "$PRUF_CONFIG" ]]; then
+          echo "::error::Config input must not be empty" >&2
+          exit 1
+        fi
+
+        case "$PRUF_OS" in
+          Linux) vendor="unknown-linux-musl" ;;
+          macOS) vendor="apple-darwin" ;;
+          *)
+            echo "::error::Unsupported runner OS '$PRUF_OS': pruf supports Linux and macOS runners" >&2
+            exit 1
+            ;;
+        esac
+
+        case "$PRUF_ARCH" in
+          X64) arch="x86_64" ;;
+          ARM64) arch="aarch64" ;;
+          *)
+            echo "::error::Unsupported runner architecture '$PRUF_ARCH': pruf supports x86_64 and aarch64" >&2
+            exit 1
+            ;;
+        esac
+
+        target="${arch}-${vendor}"
+        echo "target=${target}" >> "$GITHUB_OUTPUT"
+        echo "Resolved pruf target: ${target} (${PRUF_VERSION})"
+    - name: "Download and verify pruf"
+      id: download
+      shell: bash
+      env:
+        PRUF_VERSION: ${{ inputs.version }}
+        PRUF_TARGET: ${{ steps.resolve.outputs.target }}
+      run: |
+        set -euo pipefail
+
+        release_url="https://github.com/codercor/pruf/releases/download/${PRUF_VERSION}"
+        asset="pruf-cli-${PRUF_TARGET}.tar.xz"
+        download_dir="$(mktemp -d)"
+        bin_dir="${RUNNER_TEMP}/pruf-bin"
+        mkdir -p "$bin_dir"
+
+        echo "Downloading ${asset} from ${PRUF_VERSION}"
+        curl -fsSL --retry 3 --output "${download_dir}/${asset}" \
+          "${release_url}/${asset}"
+        curl -fsSL --retry 3 --output "${download_dir}/SHA256SUMS" \
+          "${release_url}/SHA256SUMS"
+
+        expected="$(awk -v asset="$asset" '$2 == asset {print $1}' "${download_dir}/SHA256SUMS")"
+        if [[ -z "$expected" ]]; then
+          echo "::error::No checksum entry for ${asset} in SHA256SUMS" >&2
+          exit 1
+        fi
+        if command -v sha256sum >/dev/null 2>&1; then
+          actual="$(sha256sum "${download_dir}/${asset}" | awk '{print $1}')"
+        else
+          actual="$(shasum -a 256 "${download_dir}/${asset}" | awk '{print $1}')"
+        fi
+        if [[ "$actual" != "$expected" ]]; then
+          echo "::error::Checksum mismatch for ${asset}: expected ${expected}, got ${actual}" >&2
+          exit 1
+        fi
+        echo "Checksum verified for ${asset}"
+
+        extract_dir="${download_dir}/extracted"
+        mkdir -p "$extract_dir"
+        tar -xJf "${download_dir}/${asset}" -C "$extract_dir"
+        pruf_bin="$(find "$extract_dir" -type f -name pruf -print -quit)"
+        if [[ -z "$pruf_bin" || "$pruf_bin" != "$extract_dir"/* ]]; then
+          echo "::error::pruf binary not found inside ${asset}" >&2
+          exit 1
+        fi
+        install -m 0755 "$pruf_bin" "${bin_dir}/pruf"
+        echo "$bin_dir" >> "$GITHUB_PATH"
+    - name: "Run pruf eval"
+      id: eval
+      shell: bash
+      env:
+        PRUF_CONFIG: ${{ inputs.config }}
+        PRUF_CONCURRENCY: ${{ inputs.concurrency }}
+      run: |
+        set -euo pipefail
+
+        if [[ ! -f "$PRUF_CONFIG" ]]; then
+          echo "::error::Config file not found: ${PRUF_CONFIG}" >&2
+          exit 1
+        fi
+
+        echo "::warning::The pruf JUnit and HTML reports contain prompt texts and model outputs. Only upload them to trusted locations." >&2
+        pruf eval \
+          --config "$PRUF_CONFIG" \
+          --concurrency "$PRUF_CONCURRENCY" \
+          --output "${GITHUB_WORKSPACE}/pruf-report.xml" \
+          --output "${GITHUB_WORKSPACE}/pruf-report.html"
+    - name: "Upload JUnit report"
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: pruf-junit-report
+        path: ${{ github.workspace }}/pruf-report.xml
+        if-no-files-found: warn
+    - name: "Upload HTML report"
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: pruf-html-report
+        path: ${{ github.workspace }}/pruf-report.html
+        if-no-files-found: warn

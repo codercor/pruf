@@ -1,0 +1,34 @@
+# Example CI workflow for pruf (https://github.com/codercor/pruf).
+#
+# Trusted pushes to main only. pruf reads provider credentials from
+# environment variables (for example OPENAI_API_KEY), never from the config
+# file: pass them via `env:` from `secrets` on the pruf step and never echo
+# or commit them. The action uploads the JUnit and HTML report artifacts
+# (which contain prompts and model outputs) even when the evaluation fails,
+# then fails the job with the evaluation result.
+
+name: pruf eval
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    name: Evaluate prompts with pruf
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Run pruf
+        uses: codercor/pruf@v0.1.0
+        with:
+          config: promptfooconfig.yaml
+          concurrency: "4"
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
