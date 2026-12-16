@@ -1,0 +1,19 @@
+description: pruf quickstart — local Ollama llama3.2, no API key required
+
+prompts:
+  - file://prompts/assistant.txt
+
+providers:
+  - id: ollama:chat:llama3.2
+    config:
+      temperature: 0
+      maxTokens: 5
+
+defaultTest:
+  assert:
+    - type: contains-any
+      value:
+        - "yes"
+        - "no"
+
+tests: file://tests.csv
