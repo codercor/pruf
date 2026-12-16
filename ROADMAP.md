@@ -100,12 +100,12 @@ Each ticket is atomic (touches **<= 3 files**), has an explicit **Definition of 
   - **DoD:** Generate a completely self-contained, zero-CDN single-file `.html` report with embedded CSS/JS, summary KPI bar, provider×test matrix table, pass/fail filter, search box, and expandable prompt/output/assertion inspector (safely HTML/JSON-escaped against XSS). Unit tests verify escaping and structural markers.
   - **Verification:** `cargo test -p pruf-core report::html`
 
-- [ ] **M4-T3: CLI `pruf eval` Subcommand, Terminal Table & CI Exit-Code Gate**
+- [x] **M4-T3: CLI `pruf eval` Subcommand, Terminal Table & CI Exit-Code Gate**
   - **Files:** `crates/pruf-cli/src/main.rs`, `crates/pruf-cli/src/eval_cmd.rs`
   - **DoD:** Wire `pruf eval` (`-c/--config`, `-j/--concurrency`, `-o/--output` supporting `.json`/`.xml`/`.html`, `--no-cache`, `--cache-path`, `--fail-on-error`). Render `miette` unsupported-field warnings, live `indicatif` progress bar, `comfy-table` + `owo-colors` summary table, and return exit code `0` (all passed), `1` (any assertion failed), or `2` (config/runtime error).
   - **Verification:** `cargo test --workspace`
 
-- [ ] **M4-T4: CLI `pruf view` / `pruf cache`, E2E `wiremock` Test & `hyperfine` Benchmark Harness**
+- [x] **M4-T4: CLI `pruf view` / `pruf cache`, E2E `wiremock` Test & `hyperfine` Benchmark Harness**
   - **Files:** `crates/pruf-cli/src/view_cmd.rs`, `crates/pruf-cli/src/cache_cmd.rs`, `scripts/bench-hyperfine.sh`
   - **DoD:** Implement `pruf view <report.json|report.html>` (converts JSON report to single-file HTML if needed and prints/opens path) and `pruf cache stats|clear`. Add an end-to-end integration test exercising `promptfooconfig.yaml` -> `wiremock` -> JSON/JUnit/HTML outputs + exit codes. Add executable `scripts/bench-hyperfine.sh`.
   - **Verification:** `cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
