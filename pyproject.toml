@@ -1,0 +1,36 @@
+[build-system]
+requires = ["maturin>=1.5,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "pruf-eval"
+version = "0.1.0"
+description = "Drop-in Rust LLM evaluation engine for promptfooconfig.yaml"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+keywords = ["llm", "evaluation", "promptfoo", "cli"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.urls]
+Homepage = "https://github.com/codercor/pruf"
+Repository = "https://github.com/codercor/pruf"
+Changelog = "https://github.com/codercor/pruf/blob/main/CHANGELOG.md"
+Issues = "https://github.com/codercor/pruf/issues"
+
+# The shipped executable is the Rust `pruf` binary itself (no Python
+# extension module); maturin packages it as a wheel that installs `pruf`
+# into the environment, so `uvx --from pruf-eval pruf eval` works.
+[tool.maturin]
+manifest-path = "crates/pruf-cli/Cargo.toml"
+bindings = "bin"
