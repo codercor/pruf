@@ -43,5 +43,11 @@ mod tests {
             json!([{"role":"system","content":"ok"},{"role":"user","content":text,"name":"x"}])
         );
         assert_eq!(render_prompt("[1,2]", &vars).unwrap(), "[1,2]");
+        let vars = Vars::from([("user".into(), json!("Ada"))]);
+        let raw = r#"[{"content":"ok","name":"{{user}}"}]"#;
+        assert_eq!(
+            render_prompt(raw, &vars).unwrap(),
+            raw.replace("{{user}}", "Ada")
+        );
     }
 }

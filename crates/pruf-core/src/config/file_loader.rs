@@ -86,6 +86,27 @@ mod tests {
     }
 
     #[test]
+    fn rejects_invalid_test_shapes_with_source_context() {
+        let dir = std::env::temp_dir().join(format!("pruf-invalid-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for (name, data) in [
+            ("object.json", "{}"),
+            ("nested.json", "[[{}]]"),
+            ("rows.jsonl", "{}\n\n[]"),
+        ] {
+            fs::write(dir.join(name), data).unwrap();
+            let err = load_resources(&mut fixture(&format!("file://{name}")), &dir)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(name), "{err}");
+            if name.ends_with("jsonl") {
+                assert!(err.contains('3'), "{err}");
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn invalid_resources_include_path() {
         for file in ["missing-pruf.json", "unsupported-pruf.zip"] {
             let mut cfg = fixture(&format!("file://{file}"));

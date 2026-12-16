@@ -69,7 +69,7 @@ let key_hex: String = hasher.finalize().to_hex().to_string();
 > Includes Nunjucks-compatible custom `dump` filter (`{{ val | dump }}` and `{{ val | dump(2) }}`).
 
 ```rust
-use minijinja::{Environment, Error, ErrorKind, Value};
+use minijinja::{Environment, Error, ErrorKind, Value, value::Serde};
 
 fn dump_filter(value: Value, indent: Option<usize>) -> Result<String, Error> {
     let rendered = match indent {
@@ -83,7 +83,7 @@ let mut env = Environment::new();
 env.add_filter("dump", dump_filter);
 let output = env.render_str(
     "Hello {{ user.name }}: {{ items | dump }}",
-    Value::from_serialize(&vars_json),
+    Value::from(Serde(&vars_json)),
 )?;
 ```
 
