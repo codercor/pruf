@@ -14,8 +14,8 @@ engineering rules before proposing changes.
 
 ## Ground rules
 
-- Rust 2024 edition, MSRV 1.85. No `unsafe` (forbidden by workspace lint).
-- No `.unwrap()` / `.expect()` outside tests; return structured
+- Use current stable Rust. The locked `redb` dependency requires Rust 1.90 or newer. No `unsafe` (forbidden by workspace lint).
+- No `.unwrap()` / `.expect()` in non-test `pruf-core` code. Return structured
   `Result<T, PrufError>`.
 - No new dependencies without discussion. YAML comes from `yaml_serde`, TLS
   from `rustls`, the cache from `redb` + `blake3` — see `AGENTS.md` for the
@@ -26,7 +26,7 @@ engineering rules before proposing changes.
 
 ## Development
 
-Clone the repository and build from source:
+Clone the repository and build from source.
 
 ```sh
 git clone https://github.com/codercor/pruf.git
@@ -34,7 +34,7 @@ cd pruf
 cargo build
 ```
 
-Before opening a PR, run:
+Run the workspace checks before opening a PR.
 
 ```sh
 cargo fmt --all -- --check
@@ -43,17 +43,17 @@ cargo test --workspace
 ```
 
 All three must pass with zero errors and zero warnings. HTTP-related tests
-use `wiremock`; never add a test that hits a real external network service.
+use `wiremock`. Never add a test that hits a real external network service.
 
 ## Pull requests
 
 1. Open an issue first for anything beyond a small fix, so design can be
    discussed.
-2. Keep PRs small and focused; include tests for new behavior.
+2. Keep PRs small and focused. Include tests for new behavior.
 3. Describe the change and how you verified it in the PR body.
 
 ## Reporting bugs
 
 Open a GitHub issue with your `promptfooconfig.yaml` (redacted of secrets),
-the `pruf` version, and the command you ran. Security issues follow
-[SECURITY.md](SECURITY.md), not public issues.
+the `pruf` version, and the command you ran. Security issues should be reported privately via
+[SECURITY.md](SECURITY.md).

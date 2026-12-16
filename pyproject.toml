@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "pruf-eval"
 version = "0.1.0"
-description = "Drop-in Rust LLM evaluation engine for promptfooconfig.yaml"
+description = "Run LLM evaluations from Promptfoo YAML with a single Rust binary"
 requires-python = ">=3.8"
 license = { text = "MIT" }
 keywords = ["llm", "evaluation", "promptfoo", "cli"]
@@ -17,7 +17,6 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
     "Operating System :: Microsoft :: Windows",
     "Programming Language :: Rust",
-    "Programming Language :: Python :: 3 :: Only",
     "Topic :: Software Development :: Quality Assurance",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
@@ -28,9 +27,22 @@ Repository = "https://github.com/codercor/pruf"
 Changelog = "https://github.com/codercor/pruf/blob/main/CHANGELOG.md"
 Issues = "https://github.com/codercor/pruf/issues"
 
-# The shipped executable is the Rust `pruf` binary itself (no Python
-# extension module); maturin packages it as a wheel that installs `pruf`
-# into the environment, so `uvx --from pruf-eval pruf eval` works.
+[project.readme]
+content-type = "text/markdown"
+text = """
+# pruf
+
+Run a [supported subset of Promptfoo YAML](https://github.com/codercor/pruf#promptfoo-compatibility-v010)
+against OpenAI, Anthropic or Ollama. The wheel installs the native `pruf` executable.
+
+From a directory with a `promptfooconfig.yaml`, run
+`uvx --from pruf-eval pruf eval -o report.html -o junit.xml`.
+Or install with `pip install pruf-eval` and use `pruf eval` directly.
+
+Try the [local Ollama example](https://github.com/codercor/pruf/tree/main/examples/quickstart)
+without an API key.
+"""
+
 [tool.maturin]
 manifest-path = "crates/pruf-cli/Cargo.toml"
 bindings = "bin"

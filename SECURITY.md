@@ -27,10 +27,13 @@ to fixed response-time SLAs.
   configurations you run `pruf` against (e.g. malicious YAML in your own
   configs) that do not execute code or leak secrets from `pruf`.
 
-## Hardening already in place
+## Running evaluations safely
 
-- Secrets are never stored in configs or the cache; providers read keys from
-  environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or a custom
-  `apiKeyEnvar`).
-- `unsafe` code is forbidden across the workspace.
-- TLS uses `rustls` only; no `openssl` or `native-tls`.
+- Review configs before supplying provider credentials. A config can choose both
+  an environment variable and a custom API endpoint. Only run trusted configs
+  in jobs with secrets.
+- Use environment variables such as `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`
+  for credentials. Keep sensitive data out of prompts, examples and logs.
+- Treat reports, cache files and CI artifacts as sensitive. Reports can contain
+  rendered prompts and model output. Run `pruf eval --no-cache` to bypass the
+  response cache and restrict access to any exported reports.

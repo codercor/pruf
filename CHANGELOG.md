@@ -4,16 +4,16 @@ All notable changes to this project are documented in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
-## [0.1.0] - Unreleased
+## [0.1.0]
 
-First public release. `pruf` is a zero-Node.js, single-binary Rust drop-in
-LLM evaluation engine for `promptfooconfig.yaml`.
+First public release. Run a subset of `promptfooconfig.yaml` with a single
+Rust binary and no Node.js runtime.
 
 ### Added
 
 - `promptfooconfig.yaml` parsing: `description`, `prompts`, `providers`,
   `tests`, `defaultTest`, `disableDefaultAsserts`, with `miette` warnings for
-  unsupported YAML fields (nothing is silently dropped).
+  unsupported YAML fields.
 - `file://` resource loader for `.txt`, `.json`, `.jsonl`, and `.csv` inputs,
   resolved relative to the config file.
 - Prompt rendering with `minijinja`, including a Nunjucks-compatible `dump`
@@ -24,7 +24,7 @@ LLM evaluation engine for `promptfooconfig.yaml`.
 - Providers: `openai:chat:*` (with custom `apiBaseUrl` / `apiKeyEnvar`),
   `anthropic:messages:*`, and `ollama:*`.
 - Embedded response cache keyed with `blake3` and stored in `redb`
-  (`pruf eval --no-cache` to bypass; `pruf cache stats` / `pruf cache clear`
+  (`pruf eval --no-cache` to bypass, `pruf cache stats` / `pruf cache clear`
   to inspect it).
 - Deterministic assertions: `equals`, `contains`, `icontains`,
   `contains-any`, `contains-all`, `regex`, `is-json`, `json-schema`,
