@@ -43,7 +43,10 @@ pub struct UnsupportedFieldWarning {
 
 impl UnsupportedFieldWarning {
     pub fn new(path: impl Into<String>) -> Self {
-        todo!()
+        Self {
+            path: path.into(),
+            help: "pruf ignores this unsupported field; remove it from promptfooconfig.yaml to silence this warning. This field is ignored by pruf v0.1.0.".to_string(),
+        }
     }
 }
 
