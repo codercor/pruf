@@ -64,6 +64,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn incomplete_usage_and_unknown_deployments_do_not_imply_a_price() {
+        for (model, usage) in [
+            ("gpt-4o-mini", json!({"total_tokens": 20})),
+            (
+                "gpt-4o-custom",
+                json!({"prompt_tokens": 12, "completion_tokens": 8}),
+            ),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "choices":[{"message":{"content":"ok"}}], "usage":usage
+                })))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let mut p = provider(server.uri());
+            p.model = model.into();
+            let response = p
+                .call(&ProviderRequest { prompt: "q".into() })
+                .await
+                .unwrap();
+            assert_eq!(response.total_tokens, 20);
+            assert_eq!(response.cost_usd, None);
+        }
+    }
+
+    #[tokio::test]
     async fn missing_env_then_http_error_and_missing_content() {
         let server = MockServer::start().await;
         let mut p = provider(server.uri());
