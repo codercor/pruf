@@ -1,0 +1,29 @@
+# Build artifacts
+/target
+**/*.rs.bk
+*.pdb
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+.orca-secrets*
+*.secret
+*.key
+
+# Local pruf cache & embedded DB files
+*.redb
+.pruf-cache/
+.pruf/
+
+# Benchmark & temporary outputs
+*.html.tmp
+.tmp/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo

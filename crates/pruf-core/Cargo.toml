@@ -1,0 +1,33 @@
+[package]
+name = "pruf-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Core evaluation engine library for pruf (CLI-free)"
+
+[lints]
+workspace = true
+
+[dependencies]
+backon.workspace = true
+blake3.workspace = true
+csv.workspace = true
+governor.workspace = true
+jsonschema.workspace = true
+miette.workspace = true
+minijinja.workspace = true
+redb.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+strsim.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+yaml_serde.workspace = true
+
+[dev-dependencies]
+wiremock.workspace = true

@@ -1,0 +1,64 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/pruf-core",
+    "crates/pruf-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/codercor/pruf"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+
+[workspace.dependencies]
+pruf-core = { path = "crates/pruf-core" }
+
+# Serialization & YAML (STRICT: yaml_serde only; serde_yaml / serde_yml FORBIDDEN)
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+yaml_serde = "0.10.7"
+csv = "1.4.0"
+
+# HTTP / TLS (STRICT: rustls only; openssl / native-tls FORBIDDEN)
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "charset", "http2", "gzip"] }
+
+# Embedded Cache (STRICT: redb + blake3 only; rusqlite / sqlx / SQLite FORBIDDEN)
+redb = "5.0.1"
+blake3 = "1.8.9"
+
+# Templating
+minijinja = { version = "3.1.0", features = ["serde", "json"] }
+
+# Async & Resilience
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+governor = "0.10.4"
+backon = { version = "1.7.1", features = ["tokio-sleep"] }
+
+# Assertions, Diagnostics & Observability
+regex = "1.13.2"
+jsonschema = "0.66.1"
+strsim = "0.11.1"
+thiserror = "2.0.21"
+miette = { version = "7.6.0", features = ["fancy"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+
+# CLI UI (ONLY allowed in pruf-cli; FORBIDDEN in pruf-core)
+clap = { version = "4.6.10", features = ["derive"] }
+indicatif = "0.18.6"
+comfy-table = "8.0.1"
+owo-colors = "4.4.2"
+
+# Testing
+wiremock = "0.6.5"

@@ -1,0 +1,11 @@
+scripts:
+  setup: sh scripts/orca-worktree-setup.sh
+  archive: |
+    echo "pruf Orca worktree archived cleanly."
+
+setupAgentStartupPolicy: wait-for-setup
+
+defaultTabs:
+  - title: Cargo
+  - title: Git
+    command: git status -sb
