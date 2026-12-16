@@ -26,13 +26,15 @@ tr:last-child td{border-bottom:none}
 .st-pass{color:var(--ok);background:var(--ok-bg)}
 .st-fail{color:var(--bad);background:var(--bad-bg)}
 .st-error{color:var(--err);background:var(--err-bg)}
+td.desc{white-space:normal;min-width:160px;overflow-wrap:anywhere}
 td pre{white-space:pre-wrap;word-break:break-word;margin:4px 0;font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px}
-details{margin:2px 0}
+details{margin:2px 0;max-width:100%}
 summary{cursor:pointer;color:var(--teal);font-weight:600}
-dl{margin:8px 0 2px;display:grid;grid-template-columns:110px 1fr;gap:2px 8px}
+dl{margin:8px 0 2px;display:grid;grid-template-columns:110px minmax(0,1fr);gap:2px 8px}
 dt{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);padding-top:4px}
-dd{margin:0}
+dd{margin:0;min-width:0}
 ul{margin:0;padding-left:18px}
+li{overflow-wrap:anywhere}
 .empty td{color:var(--muted);text-align:center;padding:22px}
 </style>"#;
 
@@ -41,15 +43,19 @@ const JS: &str = r#"<script>
   var rows = document.querySelectorAll("tr.r");
   var search = document.getElementById("q");
   var filter = document.getElementById("f");
+  var nomatch = document.getElementById("nomatch");
   function apply() {
     var term = search.value.trim().toLowerCase();
     var status = filter.value;
+    var visible = 0;
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i];
       var okStatus = status === "all" || row.classList.contains(status);
       var okTerm = !term || row.textContent.toLowerCase().indexOf(term) !== -1;
       row.hidden = !(okStatus && okTerm);
+      if (!row.hidden) visible++;
     }
+    nomatch.hidden = visible > 0 || rows.length === 0;
   }
   search.addEventListener("input", apply);
   filter.addEventListener("change", apply);
@@ -92,20 +98,27 @@ fn push_kpis(html: &mut String, report: &EvalReport) {
         "",
     );
     kpi(html, &s.total_tokens.to_string(), "tokens", "");
-    kpi(html, &format!("${:.4}", s.total_cost_usd), "cost", "");
+    let known_cost = report
+        .results
+        .iter()
+        .any(|r| r.response.as_ref().and_then(|resp| resp.cost_usd).is_some());
+    let cost = if known_cost {
+        let v = s.total_cost_usd;
+        if v.abs() < 1.0 {
+            format!("${v:.6}")
+        } else {
+            format!("${v:.4}")
+        }
+    } else {
+        "\u{2014}".to_string()
+    };
+    kpi(html, &cost, "known cost", "");
     kpi(html, &format!("{} ms", s.total_latency_ms), "latency", "");
     html.push_str("</section>");
 }
 
 fn push_row(html: &mut String, row: &EvalRow) {
     let status = if row.error.is_some() {
-        "error"
-    } else if row.passed {
-        "pass"
-    } else {
-        "fail"
-    };
-    let label = if row.error.is_some() {
         "error"
     } else if row.passed {
         "pass"
@@ -120,8 +133,8 @@ fn push_row(html: &mut String, row: &EvalRow) {
     let cached = if row.cached { "cached" } else { "" };
     let description = row.description.as_deref().unwrap_or_default();
     html.push_str(&format!(
-        "<tr class=\"r {status}\"><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td>\
-<td><span class=\"chip st-{status}\">{label}</span></td><td>{:.0}%</td><td>{cached}</td><td>{latency}</td><td class=\"det\">",
+        "<tr class=\"r {status}\"><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td class=\"desc\">{}</td>\
+<td><span class=\"chip st-{status}\">{status}</span></td><td>{:.0}%</td><td>{cached}</td><td>{latency}</td><td class=\"det\">",
         row.index,
         esc(&row.provider),
         row.prompt_index,
@@ -205,6 +218,9 @@ pub fn render(report: &EvalReport) -> Result<String, PrufError> {
         for row in &report.results {
             push_row(&mut html, row);
         }
+        html.push_str(
+            "<tr id=\"nomatch\" class=\"empty\" hidden><td colspan=\"10\">no matching results</td></tr>\n",
+        );
     }
     html.push_str("</tbody>\n</table></div>\n</main>\n");
     html.push_str(JS);
