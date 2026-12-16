@@ -52,14 +52,19 @@ fn payload(model: &str, request: &ProviderRequest, config: &ProviderConfig) -> V
     Value::Object(payload)
 }
 
-fn estimate_cost(model: &str, prompt_tokens: u64, completion_tokens: u64) -> Option<f64> {
-    let (input_per_million, output_per_million) = if model.starts_with("gpt-4o-mini") {
-        (0.15, 0.60)
-    } else if model == "gpt-4o" || model.starts_with("gpt-4o-") {
-        (2.50, 10.00)
-    } else {
-        return None;
+fn estimate_cost(
+    model: &str,
+    prompt_tokens: Option<u64>,
+    completion_tokens: Option<u64>,
+) -> Option<f64> {
+    let (input_per_million, output_per_million) = match model {
+        "gpt-4o" | "gpt-4o-2024-04-09" | "gpt-4o-2024-05-13" | "gpt-4o-2024-08-06"
+        | "gpt-4o-2024-11-20" => (2.50, 10.00),
+        "gpt-4o-mini" | "gpt-4o-mini-2024-07-18" => (0.15, 0.60),
+        _ => return None,
     };
+    let prompt_tokens = prompt_tokens?;
+    let completion_tokens = completion_tokens?;
     Some(
         prompt_tokens as f64 / 1_000_000.0 * input_per_million
             + completion_tokens as f64 / 1_000_000.0 * output_per_million,
@@ -102,8 +107,15 @@ impl Provider for OpenAi {
                 .and_then(|usage| usage.get("total_tokens"))
                 .and_then(Value::as_u64)
                 .unwrap_or_else(|| prompt_tokens.saturating_add(completion_tokens));
-            let cost_usd =
-                usage.and_then(|_| estimate_cost(&self.model, prompt_tokens, completion_tokens));
+            let cost_usd = estimate_cost(
+                &self.model,
+                usage
+                    .and_then(|usage| usage.get("prompt_tokens"))
+                    .and_then(Value::as_u64),
+                usage
+                    .and_then(|usage| usage.get("completion_tokens"))
+                    .and_then(Value::as_u64),
+            );
             Ok(ProviderResponse {
                 output,
                 prompt_tokens,
