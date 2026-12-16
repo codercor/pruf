@@ -36,14 +36,32 @@ fn api_key(envar: &Option<String>) -> Result<String, PrufError> {
     }
 }
 
+const SONNET_PRICING: (f64, f64) = (3.0, 15.0);
+const HAIKU_PRICING: (f64, f64) = (1.0, 5.0);
+const PRICED_SONNET_MODELS: [&str; 6] = [
+    "claude-sonnet-4",
+    "claude-sonnet-4-20250514",
+    "claude-sonnet-4-5",
+    "claude-sonnet-4-5-20250929",
+    "claude-sonnet-4-6",
+    "claude-sonnet-4-6-20261015",
+];
+const PRICED_HAIKU_MODELS: [&str; 2] = ["claude-haiku-4-5", "claude-haiku-4-5-20251001"];
+
 fn pricing(model: &str) -> Option<(f64, f64)> {
-    if model.contains("claude-sonnet-4") {
-        Some((3.0, 15.0))
-    } else if model.contains("claude-haiku-4-5") {
-        Some((1.0, 5.0))
+    if PRICED_SONNET_MODELS.contains(&model) {
+        Some(SONNET_PRICING)
+    } else if PRICED_HAIKU_MODELS.contains(&model) {
+        Some(HAIKU_PRICING)
     } else {
         None
     }
+}
+
+fn optional_usage_tokens(body: &Value, key: &str) -> Option<u64> {
+    body.get("usage")
+        .and_then(|usage| usage.get(key))
+        .and_then(Value::as_u64)
 }
 
 fn extract_output(body: &Value) -> Result<String, PrufError> {
@@ -76,10 +94,7 @@ fn extract_output(body: &Value) -> Result<String, PrufError> {
 }
 
 fn usage_tokens(body: &Value, key: &str) -> u64 {
-    body.get("usage")
-        .and_then(|usage| usage.get(key))
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
+    optional_usage_tokens(body, key).unwrap_or(0)
 }
 
 impl Provider for Anthropic {
@@ -105,22 +120,20 @@ impl Provider for Anthropic {
                 }
             }
 
-            let mut body = json!({"model": self.model, "messages": messages});
-            let body_object = body.as_object_mut().ok_or_else(|| PrufError::Provider {
-                message: "failed to build anthropic request body".to_string(),
-                status: None,
-                transient: false,
-            })?;
-            body_object.insert(
+            let mut body = serde_json::Map::new();
+            body.insert("model".to_string(), json!(self.model));
+            body.insert("messages".to_string(), Value::Array(messages));
+            body.insert(
                 "max_tokens".to_string(),
                 json!(self.config.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS)),
             );
             if !system_parts.is_empty() {
-                body_object.insert("system".to_string(), json!(system_parts.join("\n")));
+                body.insert("system".to_string(), json!(system_parts.join("\n")));
             }
             if let Some(temperature) = self.config.temperature {
-                body_object.insert("temperature".to_string(), json!(temperature));
+                body.insert("temperature".to_string(), json!(temperature));
             }
+            let body = Value::Object(body);
 
             let started = Instant::now();
             let body = send_json(
@@ -137,12 +150,17 @@ impl Provider for Anthropic {
             let prompt_tokens = usage_tokens(&body, "input_tokens");
             let completion_tokens = usage_tokens(&body, "output_tokens");
             let total_tokens = prompt_tokens.saturating_add(completion_tokens);
-            let cost_usd = pricing(&self.model)
-                .filter(|_| body.get("usage").is_some())
-                .map(|(input_per_million, output_per_million)| {
-                    (prompt_tokens as f64 / 1_000_000.0) * input_per_million
-                        + (completion_tokens as f64 / 1_000_000.0) * output_per_million
-                });
+            let cost_usd = match (
+                pricing(&self.model),
+                optional_usage_tokens(&body, "input_tokens"),
+                optional_usage_tokens(&body, "output_tokens"),
+            ) {
+                (Some((input_per_million, output_per_million)), Some(input), Some(output)) => Some(
+                    (input as f64 / 1_000_000.0) * input_per_million
+                        + (output as f64 / 1_000_000.0) * output_per_million,
+                ),
+                _ => None,
+            };
 
             Ok(ProviderResponse {
                 output,
