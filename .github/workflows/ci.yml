@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Fmt, clippy, tests, banned deps, release build, smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Banned dependency guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Match whole crate names in Cargo.lock's `name = "..."` entries to
+          # avoid false positives from feature flags or substring matches.
+          banned='(openssl|openssl-sys|native-tls|rusqlite|sqlite|libsqlite3-sys|sqlx|sqlx-core|serde_yaml|serde_yml)'
+          if grep -E "^name = \"${banned}\"$" Cargo.lock; then
+            echo "::error::Banned crate found in Cargo.lock (see AGENTS.md Section 3)"
+            exit 1
+          fi
+          if grep -RnE '^[[:space:]]*(openssl|native-tls|rusqlite|sqlite|sqlx|serde_yaml|serde_yml)[[:space:]]*=' \
+              --include='Cargo.toml' .; then
+            echo "::error::Banned crate referenced in a Cargo.toml (see AGENTS.md Section 3)"
+            exit 2
+          fi
+          echo "No banned dependencies found."
+
+      - name: Rustfmt
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace
+
+      - name: Release build
+        run: cargo build --release --locked --workspace
+
+      - name: Smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=target/release/pruf
+          "$BIN" --version
+          "$BIN" --help
+          TMP_CACHE="$(mktemp -d)/smoke.redb"
+          "$BIN" cache stats --cache-path "$TMP_CACHE"
