@@ -218,10 +218,10 @@ pub fn render(report: &EvalReport) -> Result<String, PrufError> {
         for row in &report.results {
             push_row(&mut html, row);
         }
-        html.push_str(
-            "<tr id=\"nomatch\" class=\"empty\" hidden><td colspan=\"10\">no matching results</td></tr>\n",
-        );
     }
+    html.push_str(
+        "<tr id=\"nomatch\" class=\"empty\" hidden><td colspan=\"10\">no matching results</td></tr>\n",
+    );
     html.push_str("</tbody>\n</table></div>\n</main>\n");
     html.push_str(JS);
     html.push_str("</body>\n</html>\n");
