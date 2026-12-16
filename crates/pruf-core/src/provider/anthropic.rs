@@ -63,6 +63,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn incomplete_usage_and_unknown_deployments_do_not_imply_a_price() {
+        for (model, usage) in [
+            ("claude-sonnet-4-6", json!({"input_tokens": 20})),
+            (
+                "custom-claude-sonnet-4",
+                json!({"input_tokens": 20, "output_tokens": 8}),
+            ),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "content":[{"type":"text","text":"ok"}], "usage":usage
+                })))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let mut p = provider(server.uri());
+            p.model = model.into();
+            let response = p
+                .call(&ProviderRequest { prompt: "q".into() })
+                .await
+                .unwrap();
+            assert_eq!(response.prompt_tokens, 20);
+            assert_eq!(response.cost_usd, None);
+        }
+    }
+
+    #[tokio::test]
     async fn plain_prompt_http_failure_and_empty_blocks() {
         let server = MockServer::start().await;
         let p = provider(server.uri());
