@@ -93,11 +93,16 @@ tests:
     );
     let cached = pruf_core::report::json::parse(&read("fail.json")).unwrap();
     assert_eq!((cached.stats.failed, cached.stats.cached), (1, 1));
-    cli(&dir, &["eval", "--no-cache", "--cache-path", "off.redb"], 1);
+    let failed = cli(&dir, &["eval", "--no-cache", "--cache-path", "off.redb"], 1);
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("missing"));
     assert!(!dir.join("off.redb").exists());
     cli(&dir, &["eval", "-c", "missing.yaml"], 2);
     cli(&dir, &["eval", "-j", "0"], 2);
+    cli(&dir, &["eval", "--no-cache", "-o", "unsupported.csv"], 2);
+    assert!(!dir.join("unsupported.csv").exists());
     fs::write(&config, yaml.replace("ollama:test", "unsupported:test")).unwrap();
+    let error = cli(&dir, &["eval", "--no-cache"], 2);
+    assert!(String::from_utf8_lossy(&error.stderr).contains("unsupported:test"));
     cli(&dir, &["eval", "--no-cache", "--fail-on-error"], 2);
     fs::remove_dir_all(dir).unwrap();
 }
