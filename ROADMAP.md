@@ -66,17 +66,17 @@ Each ticket is atomic (touches **<= 3 files**), has an explicit **Definition of 
 
 ## Week 3 — Milestone 3: Assertion Engine, `llm-rubric` & Parallel Matrix Runner
 
-- [ ] **M3-T1: Deterministic String & Numeric Assertions**
+- [x] **M3-T1: Deterministic String & Numeric Assertions**
   - **Files:** `crates/pruf-core/src/assertion/deterministic.rs`, `crates/pruf-core/src/assertion/mod.rs`
   - **DoD:** Implement `equals`, `contains`, `icontains`, `contains-any`, `contains-all`, `regex`, `latency` (threshold ms), and `cost` (threshold USD). Support template interpolation in expected values and weighted scoring. Comprehensive unit tests for pass/fail/edge cases.
   - **Verification:** `cargo test -p pruf-core assertion::deterministic`
 
-- [ ] **M3-T2: JSON Assertions (`is-json`, `json-schema`) & Generic `not-*` Negation Wrapper**
+- [x] **M3-T2: JSON Assertions (`is-json`, `json-schema`) & Generic `not-*` Negation Wrapper**
   - **Files:** `crates/pruf-core/src/assertion/json.rs`, `crates/pruf-core/src/assertion/mod.rs`
   - **DoD:** Implement `is-json` (including optional markdown code-fence stripping if valid JSON inside) and `json-schema` using `jsonschema` (inline or `file://` schema). Implement generic `not-*` prefix interceptor in `evaluate_assertion()` inverting any assertion's pass/fail and score cleanly (`not-contains`, `not-equals`, `not-regex`, `not-is-json`, etc.).
   - **Verification:** `cargo test -p pruf-core assertion`
 
-- [ ] **M3-T3: `llm-rubric` Grader Assertion**
+- [x] **M3-T3: `llm-rubric` Grader Assertion**
   - **Files:** `crates/pruf-core/src/assertion/rubric.rs`, `crates/pruf-core/src/assertion/mod.rs`
   - **DoD:** Implement `llm-rubric` evaluation invoking a configured judge `Provider` (defaulting to OpenAI or assertion-level `provider` override), parsing structured `{ pass, score, reason }` JSON response, respecting `threshold`, and participating in `redb` caching. `wiremock` tests cover pass, fail, threshold boundary, and invalid judge output.
   - **Verification:** `cargo test -p pruf-core assertion::rubric`
