@@ -5,8 +5,11 @@ mod openai;
 
 use crate::PrufError;
 use crate::config::ResolvedProvider;
+use middleware::ResilientProvider;
 use serde::{Deserialize, Serialize};
+use std::num::NonZeroU32;
 use std::sync::Arc;
+use std::time::Duration;
 use std::{future::Future, pin::Pin};
 
 #[derive(Debug, Clone)]
@@ -57,7 +60,53 @@ pub struct ProviderRegistry;
 
 impl ProviderRegistry {
     pub fn build(spec: &ResolvedProvider) -> Result<Arc<dyn Provider>, PrufError> {
-        todo!()
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(60))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| PrufError::Provider {
+                message: "failed to build HTTP client".to_string(),
+                status: None,
+                transient: false,
+            })?;
+        let id = spec.id.as_str();
+        let invalid = || PrufError::Config(format!("unsupported or empty provider id: {id}"));
+        let inner: Arc<dyn Provider> = if let Some(model) = id.strip_prefix("openai:chat:") {
+            if model.is_empty() {
+                return Err(invalid());
+            }
+            Arc::new(openai::OpenAi {
+                client,
+                model: model.to_string(),
+                config: spec.config.clone(),
+            })
+        } else if let Some(model) = id.strip_prefix("anthropic:messages:") {
+            if model.is_empty() {
+                return Err(invalid());
+            }
+            Arc::new(anthropic::Anthropic {
+                client,
+                model: model.to_string(),
+                config: spec.config.clone(),
+            })
+        } else if let Some(rest) = id.strip_prefix("ollama:") {
+            let model = rest.strip_prefix("chat:").unwrap_or(rest);
+            if model.is_empty() {
+                return Err(invalid());
+            }
+            Arc::new(ollama::Ollama {
+                client,
+                model: model.to_string(),
+                config: spec.config.clone(),
+            })
+        } else {
+            return Err(invalid());
+        };
+        Ok(Arc::new(ResilientProvider::new(
+            inner,
+            NonZeroU32::new(10).ok_or_else(invalid)?,
+            3,
+        )))
     }
 }
 
