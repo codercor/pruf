@@ -5,12 +5,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/codercor/pruf.git",
-    "bugs": {
-      "url": "https://github.com/codercor/pruf/issues"
-    },
-    "homepage": "https://github.com/codercor/pruf#readme"
+    "url": "git+https://github.com/codercor/pruf.git"
   },
+  "bugs": {
+    "url": "https://github.com/codercor/pruf/issues"
+  },
+  "homepage": "https://github.com/codercor/pruf#readme",
   "bin": {
     "pruf": "bin/pruf.js"
   },
