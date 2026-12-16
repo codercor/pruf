@@ -1,5 +1,19 @@
-use crate::{PrufError, cache::CacheStore, config::EvalPlanConfig, report::EvalReport};
+use crate::assertion::deterministic::weighted_score;
+use crate::config::schema::TestCase;
+use crate::config::{EvalPlanConfig, ResolvedPrompt, ResolvedProvider};
+use crate::provider::{ProviderPool, ProviderRequest};
+use crate::report::{EvalReport, EvalRow, EvalStats};
+use crate::template::render_prompt;
+use crate::{PrufError, cache::CacheStore};
+use std::sync::Arc;
+use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::Semaphore;
 use tokio::sync::mpsc::Sender;
+use tokio::task::JoinSet;
+
+/// Upper bound on `-j` concurrency so a typo cannot spawn an unbounded
+/// number of tasks or exhaust the semaphore permit budget.
+const MAX_CONCURRENCY: usize = 1024;
 
 #[derive(Debug)]
 pub enum EvalEvent {
@@ -8,13 +22,243 @@ pub enum EvalEvent {
     Warning(crate::UnsupportedFieldWarning),
 }
 
+struct JobContext {
+    index: usize,
+    prompt_index: usize,
+    test_index: usize,
+}
+
+struct JobWork {
+    provider: ResolvedProvider,
+    prompt: ResolvedPrompt,
+    test: TestCase,
+}
+
+fn join_error(error: tokio::task::JoinError) -> PrufError {
+    PrufError::Io(std::io::Error::other(format!(
+        "matrix job task failed: {error}"
+    )))
+}
+
 pub async fn run(
     plan: EvalPlanConfig,
     concurrency: usize,
     cache: CacheStore,
     events: Option<Sender<EvalEvent>>,
 ) -> Result<EvalReport, PrufError> {
-    todo!()
+    if concurrency == 0 || concurrency > MAX_CONCURRENCY {
+        return Err(PrufError::Config(format!(
+            "concurrency must be between 1 and {MAX_CONCURRENCY}, got {concurrency}"
+        )));
+    }
+    let EvalPlanConfig {
+        description,
+        prompts,
+        providers,
+        tests,
+        warnings,
+    } = plan;
+    for warning in warnings {
+        if let Some(sender) = events.as_ref() {
+            if sender.send(EvalEvent::Warning(warning)).await.is_err() {
+                break;
+            }
+        }
+    }
+    let pool = Arc::new(ProviderPool::default());
+    let semaphore = Arc::new(Semaphore::new(concurrency));
+    let prompt_count = prompts.len();
+    let test_count = tests.len();
+    let per_provider = prompt_count.checked_mul(test_count).ok_or_else(|| {
+        PrufError::Config("matrix dimensions overflow: prompts x tests too large".into())
+    })?;
+    let total = providers.len().checked_mul(per_provider).ok_or_else(|| {
+        PrufError::Config("matrix dimensions overflow: providers x jobs too large".into())
+    })?;
+    let mut jobs = JoinSet::new();
+    let mut results: Vec<EvalRow> = Vec::new();
+    results.try_reserve(total).map_err(|_| {
+        PrufError::Config(format!("failed to reserve result storage for {total} jobs"))
+    })?;
+    let mut next_index = 0usize;
+    while next_index < total {
+        let permit = match semaphore.clone().acquire_owned().await {
+            Ok(permit) => permit,
+            Err(error) => {
+                return Err(PrufError::Config(format!(
+                    "concurrency semaphore was closed: {error}"
+                )));
+            }
+        };
+        let provider_index = next_index / per_provider;
+        let remainder = next_index % per_provider;
+        let prompt_index = remainder / test_count;
+        let test_index = remainder % test_count;
+        let context = JobContext {
+            index: next_index,
+            prompt_index,
+            test_index,
+        };
+        let work = JobWork {
+            provider: providers[provider_index].clone(),
+            prompt: prompts[prompt_index].clone(),
+            test: tests[test_index].clone(),
+        };
+        jobs.spawn(execute_job(
+            context,
+            work,
+            Arc::clone(&pool),
+            cache.clone(),
+            permit,
+            events.clone(),
+        ));
+        next_index += 1;
+        while let Some(joined) = jobs.try_join_next() {
+            results.push(joined.map_err(join_error)?);
+        }
+    }
+    while let Some(joined) = jobs.join_next().await {
+        results.push(joined.map_err(join_error)?);
+    }
+    results.sort_unstable_by_key(|row| row.index);
+    let mut stats = EvalStats {
+        total: results.len(),
+        ..EvalStats::default()
+    };
+    for row in &results {
+        if row.error.is_some() {
+            stats.errors += 1;
+        } else if row.passed {
+            stats.passed += 1;
+        } else {
+            stats.failed += 1;
+        }
+        if row.cached {
+            stats.cached += 1;
+        }
+        if let Some(response) = row.response.as_ref() {
+            stats.total_tokens = stats.total_tokens.saturating_add(response.total_tokens);
+            stats.total_latency_ms = stats.total_latency_ms.saturating_add(response.latency_ms);
+            stats.total_cost_usd += response.cost_usd.unwrap_or(0.0);
+        }
+    }
+    stats.pass_rate = if stats.total == 0 {
+        0.0
+    } else {
+        stats.passed as f64 / stats.total as f64
+    };
+    Ok(EvalReport {
+        description,
+        results,
+        stats,
+    })
+}
+
+async fn execute_job(
+    context: JobContext,
+    work: JobWork,
+    pool: Arc<ProviderPool>,
+    cache: CacheStore,
+    permit: OwnedSemaphorePermit,
+    events: Option<Sender<EvalEvent>>,
+) -> EvalRow {
+    if let Some(sender) = events.as_ref() {
+        let _ = sender.send(EvalEvent::JobStarted(context.index)).await;
+    }
+    let row = evaluate_job(&context, &work, &pool, &cache).await;
+    if let Some(sender) = events.as_ref() {
+        let _ = sender.send(EvalEvent::JobCompleted(context.index)).await;
+    }
+    drop(permit);
+    row
+}
+
+async fn evaluate_job(
+    context: &JobContext,
+    work: &JobWork,
+    pool: &ProviderPool,
+    cache: &CacheStore,
+) -> EvalRow {
+    let rendered = match render_prompt(&work.prompt.raw, &work.test.vars) {
+        Ok(rendered) => rendered,
+        Err(error) => {
+            return failed_row(context, work, work.prompt.raw.clone(), error.to_string());
+        }
+    };
+    let request = ProviderRequest {
+        prompt: rendered.clone(),
+    };
+    let (response, cached) = match pool.call(&work.provider, &request, cache).await {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            return failed_row(context, work, rendered, error.to_string());
+        }
+    };
+    let mut assertions = Vec::with_capacity(work.test.assert.len());
+    let mut error = None;
+    for assertion in &work.test.assert {
+        match crate::assertion::evaluate_assertion(
+            assertion,
+            &response,
+            &work.test.vars,
+            pool,
+            cache,
+        )
+        .await
+        {
+            Ok(result) => assertions.push(result),
+            Err(err) => {
+                if error.is_none() {
+                    error = Some(err.to_string());
+                }
+            }
+        }
+    }
+    let passed = error.is_none() && assertions.iter().all(|result| result.passed);
+    let score = if error.is_some() {
+        0.0
+    } else {
+        weighted_score(&assertions)
+    };
+    EvalRow {
+        index: context.index,
+        provider: work
+            .provider
+            .label
+            .clone()
+            .unwrap_or_else(|| work.provider.id.clone()),
+        prompt_index: context.prompt_index,
+        test_index: context.test_index,
+        description: work.test.description.clone(),
+        prompt: rendered,
+        response: Some(response),
+        cached,
+        assertions,
+        passed,
+        score,
+        error,
+    }
+}
+
+fn failed_row(context: &JobContext, work: &JobWork, prompt: String, message: String) -> EvalRow {
+    EvalRow {
+        index: context.index,
+        provider: work
+            .provider
+            .label
+            .clone()
+            .unwrap_or_else(|| work.provider.id.clone()),
+        prompt_index: context.prompt_index,
+        test_index: context.test_index,
+        description: work.test.description.clone(),
+        prompt,
+        response: None,
+        cached: false,
+        assertions: Vec::new(),
+        passed: false,
+        score: 0.0,
+        error: Some(message),
+    }
 }
 
 #[cfg(test)]
