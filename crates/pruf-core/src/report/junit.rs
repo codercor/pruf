@@ -12,7 +12,7 @@ fn escape_xml(input: &str) -> String {
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
             '\t' | '\n' | '\r' => out.push(ch),
-            c if (c as u32) < 0x20 => {}
+            c if (c as u32) < 0x20 || c == '\u{FFFE}' || c == '\u{FFFF}' => {}
             c => out.push(c),
         }
     }
@@ -33,7 +33,10 @@ pub fn render(report: &EvalReport) -> Result<String, PrufError> {
             Some(d) => format!("case {} - {}", row.test_index, d),
             None => format!("case {}", row.test_index),
         };
-        let name = escape_xml(&format!("{base_name} [prompt {}]", row.prompt_index));
+        let name = escape_xml(&format!(
+            "{base_name} [prompt {} #{}]",
+            row.prompt_index, row.index
+        ));
         let classname = escape_xml(&row.provider);
         let time = seconds(
             row.response
