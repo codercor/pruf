@@ -16,13 +16,8 @@ pub fn evaluate(
             (
                 passed,
                 format!(
-                    "{} expected {expected:?}, got {:?}",
-                    if passed {
-                        "output equals"
-                    } else {
-                        "output differs from"
-                    },
-                    response.output
+                    "output {} expected {expected:?}",
+                    if passed { "equals" } else { "does not equal" }
                 ),
             )
         }
@@ -39,31 +34,41 @@ pub fn evaluate(
             (
                 passed,
                 format!(
-                    "{} {expected:?} in {:?}",
-                    if passed { "found" } else { "missing" },
-                    response.output
+                    "{} {expected:?} in output",
+                    if passed { "found" } else { "missing" }
                 ),
             )
         }
-        "contains-any" | "contains-all" => {
+        "contains-any" => {
             let expected = render_string_list(&assertion.value, vars)?;
-            let any = assertion.kind == "contains-any";
-            let passed = if any {
-                expected
-                    .iter()
-                    .any(|needle| response.output.contains(needle))
-            } else {
-                expected
-                    .iter()
-                    .all(|needle| response.output.contains(needle))
-            };
+            let matched: Vec<&str> = expected
+                .iter()
+                .filter(|needle| response.output.contains(*needle))
+                .map(String::as_str)
+                .collect();
             (
-                passed,
-                format!(
-                    "{} of {expected:?} found in {:?}",
-                    if any { "any" } else { "all" },
-                    response.output
-                ),
+                !matched.is_empty(),
+                if matched.is_empty() {
+                    format!("none of {expected:?} found in output")
+                } else {
+                    format!("matched {matched:?} of expected alternatives")
+                },
+            )
+        }
+        "contains-all" => {
+            let expected = render_string_list(&assertion.value, vars)?;
+            let missing: Vec<&str> = expected
+                .iter()
+                .filter(|needle| !response.output.contains(*needle))
+                .map(String::as_str)
+                .collect();
+            (
+                missing.is_empty(),
+                if missing.is_empty() {
+                    "all expected strings found in output".to_string()
+                } else {
+                    format!("missing {missing:?} from output")
+                },
             )
         }
         "regex" => {
@@ -75,9 +80,8 @@ pub fn evaluate(
             (
                 passed,
                 format!(
-                    "regex {pattern:?} {} {:?}",
-                    if passed { "matches" } else { "does not match" },
-                    response.output
+                    "regex {pattern:?} {} output",
+                    if passed { "matches" } else { "does not match" }
                 ),
             )
         }
@@ -122,14 +126,24 @@ pub fn evaluate(
 }
 
 pub fn weighted_score(results: &[AssertionResult]) -> f64 {
-    let total_weight: f64 = results.iter().map(|result| result.weight).sum();
-    if !total_weight.is_finite() || total_weight == 0.0 {
+    let max_weight = results
+        .iter()
+        .map(|result| result.weight)
+        .fold(0.0_f64, f64::max);
+    if !max_weight.is_finite() || max_weight <= 0.0 {
         return 1.0;
     }
+    let total_weight: f64 = results
+        .iter()
+        .map(|result| result.weight / max_weight)
+        .sum();
     let weighted: f64 = results
         .iter()
-        .map(|result| result.score * result.weight)
+        .map(|result| (result.score * result.weight) / max_weight)
         .sum();
+    if total_weight == 0.0 {
+        return 1.0;
+    }
     weighted / total_weight
 }
 
@@ -228,7 +242,7 @@ mod tests {
             "{type: contains-any, value: a}",
             "{type: equals, value: x, weight: -1}",
         ] {
-            let a: Assertion = yaml_serde::from_str(yaml).unwrap();
+            let a = yaml_serde::from_str(yaml).unwrap();
             assert!(
                 evaluate(&a, &ProviderResponse::default(), &Vars::new()).is_err(),
                 "{yaml}"
