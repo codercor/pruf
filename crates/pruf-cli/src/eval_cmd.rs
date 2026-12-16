@@ -7,6 +7,7 @@ use pruf_core::cache::CacheStore;
 use pruf_core::config::load_config;
 use pruf_core::report::{self, EvalReport, EvalRow};
 use pruf_core::runner::{self, EvalEvent};
+use std::io::IsTerminal;
 use std::path::Path;
 use tokio::sync::mpsc;
 
@@ -26,7 +27,9 @@ pub(super) async fn run(args: EvalArgs) -> Result<u8, PrufError> {
         validate_output_extension(path)?;
     }
     let plan = load_config(&args.config)?;
-    let total = plan.providers.len() as u64 * plan.prompts.len() as u64 * plan.tests.len() as u64;
+    let total = (plan.providers.len() as u64)
+        .saturating_mul(plan.prompts.len() as u64)
+        .saturating_mul(plan.tests.len() as u64);
     let cache = if args.no_cache {
         CacheStore::disabled()
     } else {
@@ -55,6 +58,7 @@ pub(super) async fn run(args: EvalArgs) -> Result<u8, PrufError> {
     for path in &args.output {
         write_report(&report, path)?;
     }
+    print_failures(&report);
     print_results(&report);
     if args.fail_on_error {
         if let Some(row) = report.results.iter().find(|row| row.error.is_some()) {
@@ -112,10 +116,29 @@ fn write_report(report: &EvalReport, path: &Path) -> Result<(), PrufError> {
     Ok(())
 }
 
+fn print_failures(report: &EvalReport) {
+    for row in &report.results {
+        let label = format!(
+            "job #{} [{}] (prompt {})",
+            row.index, row.provider, row.prompt_index
+        );
+        match row.error.as_deref() {
+            Some(error) => eprintln!("{label}: {error}"),
+            None if !row.passed => {
+                for assertion in row.assertions.iter().filter(|a| !a.passed) {
+                    eprintln!("{label}: assertion failed: {}", assertion.reason);
+                }
+            }
+            None => {}
+        }
+    }
+}
+
 fn print_results(report: &EvalReport) {
     let mut table = Table::new();
     table.set_header([
         "provider",
+        "prompt",
         "test",
         "status",
         "score",
@@ -127,6 +150,7 @@ fn print_results(report: &EvalReport) {
     for row in &report.results {
         table.add_row([
             Cell::new(&row.provider),
+            Cell::new(row.prompt_index),
             Cell::new(
                 row.description
                     .clone()
@@ -162,7 +186,7 @@ fn status_cell(row: &EvalRow) -> Cell {
 
 fn cost_cell(row: &EvalRow) -> String {
     match row.response.as_ref().and_then(|response| response.cost_usd) {
-        Some(cost) => format!("{cost:.4}"),
+        Some(cost) => format!("{cost:.6}"),
         None => "-".to_string(),
     }
 }
@@ -185,29 +209,28 @@ fn print_summary(report: &EvalReport) {
         cached = stats.cached,
         tokens = stats.total_tokens,
     );
-    if stats.errors > 0 {
-        println!("{}", line.yellow());
-    } else if stats.failed > 0 {
-        println!("{}", line.red());
+    if std::io::stdout().is_terminal() {
+        let line = if stats.errors > 0 {
+            line.yellow().to_string()
+        } else if stats.failed > 0 {
+            line.red().to_string()
+        } else {
+            line.green().to_string()
+        };
+        println!("{line}");
     } else {
-        println!("{}", line.green());
+        println!("{line}");
     }
 }
 
 fn cost_summary(report: &EvalReport) -> String {
-    let rows_with_response = report
+    let has_known_cost = report
         .results
         .iter()
-        .filter(|row| row.response.is_some())
-        .count();
-    let rows_with_known_cost = report
-        .results
-        .iter()
-        .filter(|row| row.response.as_ref().and_then(|r| r.cost_usd).is_some())
-        .count();
-    if rows_with_response == rows_with_known_cost {
-        format!("${:.4}", report.stats.total_cost_usd)
+        .any(|row| row.response.as_ref().and_then(|r| r.cost_usd).is_some());
+    if has_known_cost {
+        format!("${:.6}", report.stats.total_cost_usd)
     } else {
-        "n/a (unknown for some rows)".to_string()
+        "n/a".to_string()
     }
 }
