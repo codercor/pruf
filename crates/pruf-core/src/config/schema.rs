@@ -113,13 +113,161 @@ pub struct Assertion {
 
 impl PromptfooConfig {
     pub fn parse(yaml: &str) -> Result<Self, PrufError> {
-        todo!()
+        let config: Self = yaml_serde::from_str(yaml)?;
+        if config.prompts.is_empty() {
+            return Err(PrufError::Config(
+                "at least one entry in `prompts` is required".into(),
+            ));
+        }
+        if config.providers.is_empty() {
+            return Err(PrufError::Config(
+                "at least one entry in `providers` is required".into(),
+            ));
+        }
+        if let TestsSpec::FileRef(reference) = &config.tests {
+            ensure_file_reference(reference)?;
+        }
+        if let TestsSpec::List(entries) = &config.tests {
+            for entry in entries {
+                if let TestEntry::FileRef(reference) = entry {
+                    ensure_file_reference(reference)?;
+                }
+            }
+        }
+        for (index, prompt) in config.prompts.iter().enumerate() {
+            if let PromptSpec::Chat(messages) = prompt {
+                ensure_chat(index, messages)?;
+            }
+        }
+        Ok(config)
     }
+
     pub fn unsupported_paths(&self) -> Vec<String> {
-        todo!()
+        let mut paths = Vec::new();
+        push_extra_keys(&mut paths, "", &self.extra);
+        for (index, prompt) in self.prompts.iter().enumerate() {
+            let prefix = format!("prompts[{index}]");
+            match prompt {
+                PromptSpec::Inline(_) => {}
+                PromptSpec::Object { extra, .. } => {
+                    push_extra_keys(&mut paths, &prefix, extra);
+                }
+                PromptSpec::Chat(messages) => {
+                    for (message_index, message) in messages.iter().enumerate() {
+                        if let Value::Object(fields) = message {
+                            for key in fields.keys() {
+                                if !matches!(key.as_str(), "role" | "content" | "name") {
+                                    paths.push(format!("{prefix}[{message_index}].{key}"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (index, provider) in self.providers.iter().enumerate() {
+            collect_provider_paths(&mut paths, provider, &format!("providers[{index}]"));
+        }
+        collect_test_case_paths(&mut paths, &self.default_test, "defaultTest");
+        if let TestsSpec::List(entries) = &self.tests {
+            for (index, entry) in entries.iter().enumerate() {
+                if let TestEntry::Case(test_case) = entry {
+                    collect_test_case_paths(&mut paths, test_case, &format!("tests[{index}]"));
+                }
+            }
+        }
+        paths
     }
+
     pub fn warnings(&self) -> Vec<UnsupportedFieldWarning> {
-        todo!()
+        self.unsupported_paths()
+            .into_iter()
+            .map(UnsupportedFieldWarning::new)
+            .collect()
+    }
+}
+
+fn ensure_file_reference(reference: &str) -> Result<(), PrufError> {
+    if reference.starts_with("file://") {
+        Ok(())
+    } else {
+        Err(PrufError::Config(format!(
+            "test reference `{reference}` must use the `file://` scheme"
+        )))
+    }
+}
+
+fn ensure_chat(prompt_index: usize, messages: &[Value]) -> Result<(), PrufError> {
+    if messages.is_empty() {
+        return Err(PrufError::Config(format!(
+            "chat prompt prompts[{prompt_index}] must contain at least one message"
+        )));
+    }
+    for (message_index, message) in messages.iter().enumerate() {
+        let Some(fields) = message.as_object() else {
+            return Err(PrufError::Config(format!(
+                "chat prompt prompts[{prompt_index}] message {message_index} must be a mapping with `role` and `content`"
+            )));
+        };
+        let role = fields
+            .get("role")
+            .ok_or_else(|| chat_message_error(prompt_index, message_index))?;
+        if !role.is_string() {
+            return Err(chat_message_error(prompt_index, message_index));
+        }
+        let content = fields
+            .get("content")
+            .ok_or_else(|| chat_message_error(prompt_index, message_index))?;
+        if !content.is_string() {
+            return Err(chat_message_error(prompt_index, message_index));
+        }
+    }
+    Ok(())
+}
+
+fn chat_message_error(prompt_index: usize, message_index: usize) -> PrufError {
+    PrufError::Config(format!(
+        "chat prompt prompts[{prompt_index}] message {message_index} must be a mapping with string `role` and `content`"
+    ))
+}
+
+fn push_extra_keys(paths: &mut Vec<String>, prefix: &str, extra: &Extra) {
+    for key in extra.keys() {
+        if prefix.is_empty() {
+            paths.push(key.clone());
+        } else {
+            paths.push(format!("{prefix}.{key}"));
+        }
+    }
+}
+
+fn collect_provider_paths(paths: &mut Vec<String>, provider: &ProviderSpec, prefix: &str) {
+    match provider {
+        ProviderSpec::Id(_) => {}
+        ProviderSpec::Object { body, .. } => {
+            collect_provider_body_paths(paths, body, prefix);
+        }
+        ProviderSpec::Mapped(mapping) => {
+            for (provider_id, body) in mapping {
+                collect_provider_body_paths(paths, body, &format!("{prefix}.{provider_id}"));
+            }
+        }
+    }
+}
+
+fn collect_provider_body_paths(paths: &mut Vec<String>, body: &ProviderMapBody, prefix: &str) {
+    push_extra_keys(paths, prefix, &body.extra);
+    push_extra_keys(paths, &format!("{prefix}.config"), &body.config.extra);
+}
+
+fn collect_test_case_paths(paths: &mut Vec<String>, test_case: &TestCase, prefix: &str) {
+    push_extra_keys(paths, prefix, &test_case.extra);
+    for (assertion_index, assertion) in test_case.assert.iter().enumerate() {
+        let assertion_prefix = format!("{prefix}.assert[{assertion_index}]");
+        push_extra_keys(paths, &assertion_prefix, &assertion.extra);
+        if let Some(provider) = &assertion.provider {
+            collect_provider_paths(paths, provider, &format!("{assertion_prefix}.provider"));
+        }
     }
 }
 
