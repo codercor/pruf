@@ -1,4 +1,90 @@
 use super::{Assertion, AssertionResult, CacheStore, ProviderPool, PrufError, Vars};
+use crate::config::ResolvedProvider;
+use crate::config::schema::{ProviderConfig, ProviderSpec};
+use crate::provider::ProviderRequest;
+use serde::Deserialize;
+
+const DEFAULT_JUDGE_ID: &str = "openai:chat:gpt-4o-mini";
+
+#[derive(Debug, Deserialize)]
+struct JudgeVerdict {
+    pass: bool,
+    score: f64,
+    reason: String,
+}
+
+fn resolve_judge(spec: &ProviderSpec) -> Result<ResolvedProvider, PrufError> {
+    let invalid =
+        |message: &str| PrufError::Assertion(format!("llm-rubric judge provider: {message}"));
+    match spec {
+        ProviderSpec::Id(id) => {
+            if id.trim().is_empty() {
+                return Err(invalid("id must be a non-empty string"));
+            }
+            Ok(ResolvedProvider {
+                id: id.clone(),
+                label: None,
+                config: ProviderConfig::default(),
+            })
+        }
+        ProviderSpec::Object { id, body } => {
+            if id.trim().is_empty() {
+                return Err(invalid("id must be a non-empty string"));
+            }
+            Ok(ResolvedProvider {
+                id: id.clone(),
+                label: body.label.clone(),
+                config: body.config.clone(),
+            })
+        }
+        ProviderSpec::Mapped(mapping) => {
+            if mapping.len() != 1 {
+                return Err(invalid(
+                    "override must reference exactly one provider mapping entry",
+                ));
+            }
+            let (id, body) = mapping.iter().next().ok_or_else(|| {
+                invalid("override must reference exactly one provider mapping entry")
+            })?;
+            if id.trim().is_empty() {
+                return Err(invalid("id must be a non-empty string"));
+            }
+            Ok(ResolvedProvider {
+                id: id.clone(),
+                label: body.label.clone(),
+                config: body.config.clone(),
+            })
+        }
+    }
+}
+
+fn judge_prompt(criteria: &str, output: &str) -> String {
+    format!(
+        "You are an impartial LLM judge grading a candidate response against criteria.\n\
+         \n\
+         Grading criteria:\n\
+         {criteria}\n\
+         \n\
+         Candidate response:\n\
+         {output}\n\
+         \n\
+         Grade the candidate response against the criteria. Respond with ONLY a single \n\
+         JSON object and no other text, in exactly this shape:\n\
+         {{\"pass\": <boolean>, \"score\": <number from 0 to 1>, \"reason\": <string>}}"
+    )
+}
+
+fn parse_verdict(output: &str) -> Result<JudgeVerdict, PrufError> {
+    let verdict: JudgeVerdict = serde_json::from_str(output.trim()).map_err(|err| {
+        PrufError::Assertion(format!("llm-rubric judge returned invalid JSON: {err}"))
+    })?;
+    if !verdict.score.is_finite() || !(0.0..=1.0).contains(&verdict.score) {
+        return Err(PrufError::Assertion(
+            "llm-rubric judge returned a score outside 0..=1".to_string(),
+        ));
+    }
+    Ok(verdict)
+}
 
 pub async fn evaluate(
     assertion: &Assertion,
@@ -7,7 +93,50 @@ pub async fn evaluate(
     pool: &ProviderPool,
     cache: &CacheStore,
 ) -> Result<AssertionResult, PrufError> {
-    todo!()
+    let weight = assertion.weight.unwrap_or(1.0);
+    if !weight.is_finite() || weight < 0.0 {
+        return Err(PrufError::Assertion(
+            "assertion weight must be a finite non-negative number".to_string(),
+        ));
+    }
+    let threshold = match assertion.threshold {
+        Some(threshold) if !threshold.is_finite() => {
+            return Err(PrufError::Assertion(
+                "assertion threshold must be a finite number".to_string(),
+            ));
+        }
+        other => other,
+    };
+    let criteria = match &assertion.value {
+        serde_json::Value::String(text) => text.clone(),
+        other => {
+            serde_json::to_string(other).map_err(|err| PrufError::Assertion(err.to_string()))?
+        }
+    };
+    let criteria = crate::template::render(&criteria, vars)?;
+    let judge = match &assertion.provider {
+        Some(spec) => resolve_judge(spec)?,
+        None => ResolvedProvider {
+            id: DEFAULT_JUDGE_ID.to_string(),
+            label: None,
+            config: ProviderConfig::default(),
+        },
+    };
+    let prompt = judge_prompt(&criteria, output);
+    let (response, _cache_hit) = pool
+        .call(&judge, &ProviderRequest { prompt }, cache)
+        .await?;
+    let verdict = parse_verdict(&response.output)?;
+    let passed = verdict.pass
+        && threshold
+            .map(|threshold| verdict.score >= threshold)
+            .unwrap_or(true);
+    Ok(AssertionResult {
+        passed,
+        score: verdict.score,
+        weight,
+        reason: verdict.reason,
+    })
 }
 
 #[cfg(test)]
