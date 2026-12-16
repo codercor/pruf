@@ -20,11 +20,41 @@ pub(super) fn run(report: &Path) -> Result<PathBuf, PrufError> {
             let parsed = pruf_core::report::json::parse(&text)?;
             let rendered = pruf_core::report::html::render(&parsed)?;
             let html_path = report.with_extension("html");
-            std::fs::write(&html_path, rendered)?;
+            write_report_exclusive(&html_path, rendered.as_bytes())?;
             Ok(html_path)
         }
         other => Err(PrufError::Report(format!(
             "unsupported report extension: .{other} (expected .json or .html)"
+        ))),
+    }
+}
+
+fn write_report_exclusive(path: &Path, rendered: &[u8]) -> Result<(), PrufError> {
+    use std::io::Write;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(mut file) => file
+            .write_all(rendered)
+            .map_err(|e| PrufError::Report(format!("failed to write {}: {e}", path.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let existing = std::fs::read(path).map_err(|e| {
+                PrufError::Report(format!("failed to read {}: {e}", path.display()))
+            })?;
+            if existing == rendered {
+                Ok(())
+            } else {
+                Err(PrufError::Report(format!(
+                    "refusing to overwrite existing file {} with a different report; remove it or choose another output location",
+                    path.display()
+                )))
+            }
+        }
+        Err(e) => Err(PrufError::Report(format!(
+            "failed to create {}: {e}",
+            path.display()
         ))),
     }
 }
