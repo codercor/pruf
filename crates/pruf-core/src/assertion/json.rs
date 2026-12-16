@@ -44,6 +44,29 @@ mod tests {
     }
 
     #[test]
+    fn internal_schema_references_work() {
+        let a=serde_json::from_value(json!({"type":"json-schema","value":{"$defs":{"n":{"type":"integer"}},"$ref":"#/$defs/n"}})).unwrap();
+        assert!(evaluate(&a, "1").unwrap().passed);
+        assert!(!evaluate(&a, "false").unwrap().passed);
+    }
+
+    #[tokio::test]
+    async fn schema_cannot_fetch_remote_resources() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let a = serde_json::from_value(
+            json!({"type":"json-schema","value":{"$ref":format!("{}/s",server.uri())}}),
+        )
+        .unwrap();
+        assert!(matches!(evaluate(&a, "{}"), Err(PrufError::Assertion(_))));
+    }
+
+    #[test]
     fn schema_violations_fail_and_bad_schemas_error() {
         let mut a:Assertion=serde_json::from_value(json!({"type":"json-schema","value":{"type":"object","required":["x"],"properties":{"x":{"type":"integer"}}}})).unwrap();
         assert!(evaluate(&a, r#"{"x":1}"#).unwrap().passed);

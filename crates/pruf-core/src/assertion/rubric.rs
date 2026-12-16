@@ -72,6 +72,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn invalid_criteria_and_thresholds_never_call_judge() {
+        let server = MockServer::start().await;
+        let pool = ProviderPool::default();
+        for (value, limit) in [
+            (json!(null), 0.9),
+            (json!("  "), 0.9),
+            (json!("grade"), 1.1),
+        ] {
+            let mut a = rubric(&server);
+            a.value = value;
+            a.threshold = Some(limit);
+            let result = evaluate(&a, "q", &Vars::new(), &pool, &CacheStore::disabled()).await;
+            assert!(matches!(result, Err(PrufError::Assertion(_))));
+        }
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn failed_judgment_and_invalid_json() {
         let pool = ProviderPool::default();
         for (text, valid) in [
