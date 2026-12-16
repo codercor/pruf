@@ -23,7 +23,7 @@ Each ticket is atomic (touches **<= 3 files**), has an explicit **Definition of 
   - **DoD:** Resolve `file://` paths relative to the config file directory. Support `.txt` prompts, `.json` test arrays/schemas, `.jsonl` line-delimited tests, and `.csv` tables (mapping columns to `vars` and optional `__expected`/`__description`). Return clear `PrufError` on missing files or unsupported extensions.
   - **Verification:** `cargo test -p pruf-core config::file_loader`
 
-- [ ] **M1-T4: `defaultTest` Inheritance & `disableDefaultAsserts` Resolution**
+- [x] **M1-T4: `defaultTest` Inheritance & `disableDefaultAsserts` Resolution**
   - **Files:** `crates/pruf-core/src/config/resolve.rs`, `crates/pruf-core/src/config/mod.rs`
   - **DoD:** Normalize parsed config into a resolved `EvalPlanConfig`: merge `defaultTest.vars` (test-level overrides default), append `defaultTest.assert` unless `disableDefaultAsserts: true` (at root or test level), and normalize all `PromptSpec` / `ProviderSpec` variants.
   - **Verification:** `cargo test -p pruf-core config::resolve`
@@ -37,12 +37,12 @@ Each ticket is atomic (touches **<= 3 files**), has an explicit **Definition of 
 
 ## Week 2 — Milestone 2: Embedded Cache, Resilience Middleware & LLM Providers
 
-- [ ] **M2-T1: `blake3` Key Derivation & `redb` Persistent Cache**
+- [x] **M2-T1: `blake3` Key Derivation & `redb` Persistent Cache**
   - **Files:** `crates/pruf-core/src/cache/mod.rs`, `crates/pruf-core/src/lib.rs`
   - **DoD:** Implement `CacheKey` hashed deterministically via `blake3` over canonical provider/model/prompt/params JSON. Implement `CacheStore` backed by `redb` (`get`, `put`, `clear`, `stats`) with `spawn_blocking` write safety and cache-bypass toggle. Unit tests verify persistence across reopen and key isolation.
   - **Verification:** `cargo test -p pruf-core cache`
 
-- [ ] **M2-T2: `Provider` Trait + `governor` Rate Limiter & `backon` Retry Middleware**
+- [x] **M2-T2: `Provider` Trait + `governor` Rate Limiter & `backon` Retry Middleware**
   - **Files:** `crates/pruf-core/src/provider/mod.rs`, `crates/pruf-core/src/provider/middleware.rs`
   - **DoD:** Define async `Provider` trait, `ProviderRequest`, `ProviderResponse` (output text, prompt/completion/total tokens, latency_ms, estimated cost_usd), and `ResilientProvider` wrapper using `governor` rate limiting + `backon` exponential retry on transient errors (429/5xx/timeout) only. `wiremock` tests verify retry on 429/503 and fail-fast on 401.
   - **Verification:** `cargo test -p pruf-core provider::middleware`
